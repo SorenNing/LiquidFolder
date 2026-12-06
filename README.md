@@ -1,10 +1,18 @@
 # 液态文件夹（LiquidFolder）
 
 独立文件夹背景材质插件。唯一渲染基线：**GlassSwitchDock 0.1.25 / e51729f 优化版**。
-包 ID：`com.ning.glassfolder`；版本 `0.1.3`；Author / Maintainer：`Ning`。
+包 ID：`com.ning.glassfolder`；版本 `0.1.4`；Author / Maintainer：`Ning`。
 源码仓库：`SorenNing/LiquidFolder`。原 Dock 仓库不修改。
 
-本版新增 App 资源库分类文件夹：只适配 `SBHLibraryCategoryPodBackgroundView`，仍须该目标唯一直接 `MTMaterialView` 且其层树唯一 `CABackdropLayer` 才替换；不扩展到整页 App 资源库或图标列表。
+App 资源库只适配 `SBHLibraryCategoryPodBackgroundView` 的唯一原生 `CABackdropLayer`：从该专用背景自身的 backing layer 及有界子层查找，不再错误要求存在直接 `MTMaterialView`；不搜索整页资源库或图标列表。普通桌面文件夹仍保持唯一直接材质约束。
+
+## 0.1.4 定向修复与证据边界
+- 按用户追加要求，在0.1.3现有效果上将边缘发光、暗边、外阴影**再提高80%**：幅度系数1.6→2.88（不是1.6+0.8）；原生shadowOpacity从0.0192→0.03456。仅改变幅度，不改变边缘宽度、Gaussian σ、半径、偏移、几何、折射、背景模糊。限幅仍保留，最终像素不保证线性变亮80%。下文0.1.3光影参数为历史基准。
+- 修正 `MTLTextureUsageUnknown == 0` 的误判：这是 Metal 默认灵活用法，不等于禁止 ShaderRead/RenderTarget。明确指定但不兼容的 usage、不同设备及原尺寸保护仍拒绝，没有放宽尺寸容差。
+- stock pass 后重新读取 source，防止系统替换 surface texture 后继续编码旧 source；保留 stock/stopEncoder 后重新读实际 command 的行为。
+- 后端首因分为缺失资源、不同设备、尺寸、usage、command 状态等，异步写入 `gf-render-state.json`，包含真实纹理规格、几何及换代标志，最多64条失败和8条成功；前端 `gf-frontend-state.json` 最多32条接入结果，记录真实背景类和直接子层类，不保留截图或资源对象。
+- 新增生产查找函数的资源库自身/嵌套层、歧义与归属回归，生产后端资源换代与默认 usage 回归，以及可运行真实 Metal 的 smoke test；CI 无 Metal device 时必须明确 skip，不能称 GPU 验证通过。
+- 0.1.3 已被用户实测证实仍失败；其合并日志不足以证明 usage=0 或 source 换代是实机唯一原因。0.1.4 是针对确定源码缺陷的修复，资源库效果、文件夹/通知中心收起无闪烁仍待用户实机复测，不以构建成功替代。
 - 小文件夹：`SBFolderIconImageView` 的直接唯一 `MTMaterialView`。
 - 大文件夹：`SBFolderBackgroundView` 的直接唯一 `MTMaterialView`。
 - 只在该材质自己的 layer 子树中有界查找唯一 `CABackdropLayer`，直接把其滤镜换为文件夹专属 Theseus Clear。

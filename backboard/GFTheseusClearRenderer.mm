@@ -439,8 +439,13 @@ BOOL GFTheseusRenderToDestination(id<MTLDevice> device,
                                   const GFFolderGeometryState *geometry,
                                   bool isDark) {
     if (!device || !commandBuffer || !sourceTexture || !destinationTexture) return NO;
-    if (!(sourceTexture.usage & MTLTextureUsageShaderRead)) return NO;
-    if (!(destinationTexture.usage & MTLTextureUsageRenderTarget)) return NO;
+    // Unknown (0) is Metal's unrestricted/default usage, not an empty allowlist.
+    if (sourceTexture.usage != MTLTextureUsageUnknown &&
+        !(sourceTexture.usage & MTLTextureUsageShaderRead)) return NO;
+    if (destinationTexture.usage != MTLTextureUsageUnknown &&
+        !(destinationTexture.usage & MTLTextureUsageRenderTarget)) return NO;
+    if (sourceTexture.device != device || destinationTexture.device != device ||
+        commandBuffer.device != device) return NO;
     if (commandBuffer.status != MTLCommandBufferStatusNotEnqueued &&
         commandBuffer.status != MTLCommandBufferStatusEnqueued) return NO;
 

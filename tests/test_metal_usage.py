@@ -1,0 +1,138 @@
+"""Real Metal smoke for the production renderer, not the ExecuteRender double.
+Run: python3 tests/test_metal_usage.py (macOS + Metal device; no package build).
+Uses the same derived shader generator as build-manual.py, compiled at runtime.
+Set GF_REQUIRE_METAL=1 in hardware CI to make absence of a Metal device fatal.
+"""
+from pathlib import Path
+import importlib.util
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+NATIVE = r'''#import <Foundation/Foundation.h>
+#import <Metal/Metal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <algorithm>
+#include <vector>
+#include "GFTheseusClearRenderer.h"
+#define CHECK(x) do { if (!(x)) { fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #x); return 1; } } while (0)
+int main(int argc, const char **argv) {
+    @autoreleasepool {
+        CHECK(argc == 2);
+        id<MTLDevice> device = MTLCreateSystemDefaultDevice();
+        if (!device) { puts("SKIP: no real Metal device available"); return 77; }
+        NSError *error = nil;
+        NSString *shader = [NSString stringWithContentsOfFile:@(argv[1])
+                                encoding:NSUTF8StringEncoding error:&error];
+        CHECK(shader != nil);
+        id<MTLLibrary> library = [device newLibraryWithSource:shader options:nil error:&error];
+        if (!library) fprintf(stderr, "shader compile: %s\n", error.description.UTF8String);
+        CHECK(library != nil);
+        id<MTLCommandQueue> queue = [device newCommandQueue];
+        CHECK(queue != nil);
+        const NSUInteger width = 96, height = 64;
+        auto texture = [&](MTLTextureUsage usage) -> id<MTLTexture> {
+            MTLTextureDescriptor *d = [MTLTextureDescriptor
+                texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
+                width:width height:height mipmapped:NO];
+            d.usage = usage;
+            d.storageMode = device.hasUnifiedMemory ? MTLStorageModeShared : MTLStorageModeManaged;
+            return [device newTextureWithDescriptor:d];
+        };
+        GFFolderGeometryState geometry = GFFolderUnpackGeometryState(
+            GFFolderPackGeometryState(32, 64.0f / 3, 8, 3, false, false));
+        const MTLTextureUsage usages[][2] = {
+            {MTLTextureUsageUnknown, MTLTextureUsageRenderTarget},
+            {MTLTextureUsageShaderRead, MTLTextureUsageUnknown},
+            {MTLTextureUsageUnknown, MTLTextureUsageUnknown},
+            {MTLTextureUsageShaderRead, MTLTextureUsageRenderTarget},
+            {MTLTextureUsageRenderTarget, MTLTextureUsageUnknown},
+            {MTLTextureUsageUnknown, MTLTextureUsageShaderRead}
+        };
+        for (unsigned test = 0; test < 6; ++test) {
+            id<MTLTexture> source = texture(usages[test][0]);
+            id<MTLTexture> destination = texture(usages[test][1]);
+            CHECK(source && destination);
+            CHECK(source.usage == usages[test][0] && destination.usage == usages[test][1]);
+            std::vector<uint32_t> pixels(width * height, 0xff804020);
+            [source replaceRegion:MTLRegionMake2D(0, 0, width, height) mipmapLevel:0
+                        withBytes:pixels.data() bytesPerRow:width * 4];
+            id<MTLCommandBuffer> command = [queue commandBuffer];
+            BOOL encoded = GFTheseusRenderToDestination(device, library, command,
+                source, destination, &geometry, false);
+            CHECK(encoded == (test < 4));
+            if (encoded) {
+                if (destination.storageMode == MTLStorageModeManaged) {
+                    id<MTLBlitCommandEncoder> blit = [command blitCommandEncoder];
+                    [blit synchronizeResource:destination]; [blit endEncoding];
+                }
+                [command commit]; [command waitUntilCompleted];
+                if (command.error) fprintf(stderr, "GPU error: %s\n", command.error.description.UTF8String);
+                CHECK(command.status == MTLCommandBufferStatusCompleted && !command.error);
+                std::fill(pixels.begin(), pixels.end(), 0);
+                [destination getBytes:pixels.data() bytesPerRow:width * 4
+                           fromRegion:MTLRegionMake2D(0, 0, width, height) mipmapLevel:0];
+                CHECK(pixels[(height / 2) * width + width / 2] != 0);
+            }
+            printf("PASS real Metal usage case %u: source=%lu destination=%lu encoded=%d\n",
+                test, (unsigned long)source.usage, (unsigned long)destination.usage, encoded);
+        }
+        GFTheseusRendererShutdown();
+        puts("PASS production Metal renderer: 4 GPU completions + 2 incompatible-usage rejections");
+    }
+    return 0;
+}
+'''
+
+
+class MetalUsage(unittest.TestCase):
+    def test_fixture_uses_production_renderer_and_shader_generator(self):
+        self.assertIn("GFTheseusRenderToDestination(device, library, command", NATIVE)
+        self.assertIn("MTLTextureUsageUnknown, MTLTextureUsageUnknown", NATIVE)
+        self.assertIn("MTLCommandBufferStatusCompleted", NATIVE)
+        self.assertIn("getBytes:", NATIVE)
+        self.assertNotIn("@implementation", NATIVE)
+
+    @unittest.skipUnless(sys.platform == "darwin", "Real Metal execution requires macOS and Apple SDK")
+    def test_real_metal_default_usage(self):
+        xcrun = shutil.which("xcrun")
+        self.assertIsNotNone(xcrun, "macOS requires Xcode command line tools")
+
+        def run(command, timeout=180):
+            result = subprocess.run(command, capture_output=True, text=True, timeout=timeout)
+            self.assertEqual(result.returncode, 0,
+                             f"{command!r}\n{result.stdout}\n{result.stderr}")
+            return result.stdout.strip()
+
+        spec = importlib.util.spec_from_file_location("gf_folder_lighting", ROOT / "tools/folder-lighting.py")
+        lighting = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(lighting)
+        with tempfile.TemporaryDirectory(prefix="gf-real-metal-") as directory:
+            directory = Path(directory)
+            shader = directory / "TheseusFolder.metal"
+            lighting.build(shader)
+            fixture, executable = directory / "smoke.mm", directory / "smoke"
+            fixture.write_text(NATIVE, encoding="utf-8")
+            compiler = run([xcrun, "--sdk", "macosx", "--find", "clang++"], 30)
+            sdk = run([xcrun, "--sdk", "macosx", "--show-sdk-path"], 30)
+            run([compiler, "-std=c++17", "-fobjc-arc", "-fblocks", "-DGF_TESTING=1",
+                 "-isysroot", sdk, "-I", str(ROOT / "src"), "-I", str(ROOT / "backboard"),
+                 str(fixture), str(ROOT / "backboard/GFTheseusClearRenderer.mm"),
+                 "-framework", "Foundation", "-framework", "Metal", "-o", str(executable)])
+            result = subprocess.run([str(executable), str(shader)], capture_output=True,
+                                    text=True, timeout=180,
+                                    env={**os.environ, "MTL_DEBUG_LAYER": "1"})
+            if result.returncode == 77 and os.environ.get("GF_REQUIRE_METAL") != "1":
+                self.skipTest(result.stdout.strip())
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("4 GPU completions + 2 incompatible-usage rejections", result.stdout)
+            print(result.stdout, end="", flush=True)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

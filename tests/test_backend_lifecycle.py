@@ -107,6 +107,8 @@ static unsigned gShutdownCalls = 0, gTextureReads = 0;
 static BOOL gRenderResult = YES;
 static bool gClearOnStop = false, gClearInStock = false;
 static void *gStockDestination = nullptr;
+static void *gStockSource = nullptr, *gStockCommand = nullptr, *gStopCommand = nullptr;
+static bool gReplaceSource = false;
 
 @interface GFMockDevice : NSObject
 @end
@@ -122,12 +124,14 @@ static void *gStockDestination = nullptr;
 - (NSUInteger)width;
 - (NSUInteger)height;
 - (MTLTextureUsage)usage;
+- (MTLPixelFormat)pixelFormat;
 - (id<MTLDevice>)device;
 @end
 @implementation GFMockTexture
 - (NSUInteger)width { ++gTextureReads; return testWidth; }
 - (NSUInteger)height { ++gTextureReads; return testHeight; }
 - (MTLTextureUsage)usage { ++gTextureReads; return testUsage; }
+- (MTLPixelFormat)pixelFormat { ++gTextureReads; return MTLPixelFormatBGRA8Unorm; }
 - (id<MTLDevice>)device { ++gTextureReads; return testDevice; }
 @end
 
@@ -197,15 +201,18 @@ static bool GFLookup(uint32_t atom, GFBackboardRoute *out) {
     return false;
 }
 static void GFStock(void *, void *, uintptr_t, void *context, float,
-                    void *, float scale, uintptr_t, uintptr_t, uintptr_t, uintptr_t) {
+                    void *surface, float scale, uintptr_t, uintptr_t, uintptr_t, uintptr_t) {
     CHECK(scale == 0.0f);
     ++gStockCalls;
     GFContextMemory *memory = (GFContextMemory *)context;
     memory->destination = gStockDestination;
+    if (gStockCommand) memory->command = gStockCommand;
+    if (gReplaceSource) ((GFSurfaceMemory *)surface)->texture = gStockSource;
     if (gClearInStock) memory->command = nullptr;
 }
 static void GFStop(void *context) {
     ++gStopCalls;
+    if (gStopCommand) ((GFContextMemory *)context)->command = gStopCommand;
     if (gClearOnStop) ((GFContextMemory *)context)->command = nullptr;
 }
 static void GFSetGeometry(uint32_t slot, float width, bool dark) {
@@ -251,8 +258,10 @@ struct GFFixture {
         context.destination = nullptr; // stock must bind it on every frame
         filter.atom = slot == 3 ? 101 : 202;
         produceDestination = true;
-        gClearOnStop = gClearInStock = false;
+        gClearOnStop = gClearInStock = gReplaceSource = false;
+        gStockSource = gStockCommand = gStopCommand = nullptr;
         gRenderResult = YES;
+        gBindings.stopEncoders = GFStop;
     }
     void run() {
         unsigned stockBefore = gStockCalls;
@@ -297,6 +306,39 @@ static void GFFault(const char *name, Mutation mutate,
     fixture.restore();
     fixture.expectRender();
     printf("PASS transient: %s\n", name);
+}
+
+static void GFUnknownUsageAndResourceTiming() {
+    gCase = "unknown_usage_and_post_stock_resources";
+    GFFixture fixture;
+    fixture.source->testUsage = MTLTextureUsageUnknown;
+    fixture.expectRender();
+    fixture.restore();
+    fixture.destination->testUsage = MTLTextureUsageUnknown;
+    fixture.expectRender();
+    fixture.source->testUsage = MTLTextureUsageUnknown;
+    fixture.expectRender();
+    fixture.restore();
+    GFMockTexture *replacementSource = [GFMockTexture new];
+    replacementSource->testWidth = 256; replacementSource->testHeight = 192;
+    replacementSource->testUsage = MTLTextureUsageUnknown;
+    replacementSource->testDevice = (id<MTLDevice>)fixture.device;
+    GFMockCommand *replacementCommand = [GFMockCommand new];
+    replacementCommand.device = (id<MTLDevice>)fixture.device;
+    gReplaceSource = true;
+    gStockSource = (__bridge void *)replacementSource;
+    gStockCommand = (__bridge void *)replacementCommand;
+    fixture.run();
+    CHECK(gObservations.back().source == (__bridge void *)replacementSource);
+    CHECK(gObservations.back().command == (__bridge void *)replacementCommand);
+    CHECK(fixture.command.handlers.count == 0 && replacementCommand.handlers.count == 1);
+    fixture.restore();
+    gStopCommand = (__bridge void *)replacementCommand;
+    fixture.run();
+    CHECK(gObservations.back().command == (__bridge void *)replacementCommand);
+    fixture.restore();
+    fixture.expectRender();
+    puts("PASS unknown_usage_and_post_stock_resources");
 }
 
 static void GFCompletionError() {
@@ -413,11 +455,18 @@ int main() {
         GFFault("height_mismatch", [](GFFixture &f) { f.destination->testHeight = 1024; });
         GFFault("undersized_dimension", [](GFFixture &f) { f.destination->testWidth = 1; });
         GFFault("usage_mismatch", [](GFFixture &f) { f.destination->testUsage = MTLTextureUsageShaderRead; });
+        GFFault("source_usage_mismatch", [](GFFixture &f) { f.source->testUsage = MTLTextureUsageRenderTarget; });
+        GFFault("nil_source_after_stock", [](GFFixture &) { gReplaceSource = true; });
+        GFFault("nil_destination_device", [](GFFixture &f) { f.destination->testDevice = nil; });
+        GFFault("command_device_mismatch", [](GFFixture &f) { f.command.device = (id<MTLDevice>)f.otherDevice; });
+        GFFault("command_state_unavailable", [](GFFixture &f) { f.command.status = MTLCommandBufferStatusCommitted; }, 0, 1);
+        GFFault("stop_encoder_unavailable", [](GFFixture &) { gBindings.stopEncoders = nullptr; });
         GFFault("device_mismatch", [](GFFixture &f) { f.destination->testDevice = (id<MTLDevice>)f.otherDevice; });
         GFFault("nil_source_device", [](GFFixture &f) { f.source->testDevice = nil; });
         GFFault("nil_command_after_stock", [](GFFixture &) { gClearInStock = true; });
         GFFault("nil_command_after_stop", [](GFFixture &) { gClearOnStop = true; }, 0, 1);
         GFFault("render_returns_NO", [](GFFixture &) { gRenderResult = NO; }, 1, 1);
+        GFUnknownUsageAndResourceTiming();
         GFCompletionError();
         GFSlotsAndRetirement();
         GFStableAtomThemeAndIPCFailure();
@@ -434,7 +483,9 @@ int main() {
 TRANSIENT_CASES = (
     "nil_source", "nil_initial_command", "nil_destination_surface",
     "nil_destination_texture", "width_mismatch", "height_mismatch",
-    "undersized_dimension", "usage_mismatch", "device_mismatch",
+    "undersized_dimension", "usage_mismatch", "source_usage_mismatch", "device_mismatch",
+    "nil_destination_device", "command_device_mismatch", "command_state_unavailable",
+    "stop_encoder_unavailable", "nil_source_after_stock",
     "nil_source_device", "nil_command_after_stock", "nil_command_after_stop",
     "render_returns_NO",
 )
@@ -488,6 +539,29 @@ class BackendLifecycle(unittest.TestCase):
         self.assertLess(invalid.end(), first_object_read)
         self.assertRegex(invalid.group(1), r"RunStockPass\s*\(\s*a\s*\)\s*;\s*return\s*;")
         self.assertNotIn("GFRenderDiagnostic", invalid.group(1))
+
+    def test_unknown_usage_and_bounded_scalar_diagnostics(self):
+        renderer = (ROOT / "backboard/GFTheseusClearRenderer.mm").read_text()
+        backend = RENDER.read_text()
+        for field in ("sourceTexture", "destinationTexture"):
+            self.assertRegex(renderer, rf"{field}\.usage\s*!=\s*MTLTextureUsageUnknown\s*&&")
+        for field in ("source", "destination"):
+            self.assertRegex(backend, rf"snapshot\.{field}\.usage\s*!=\s*MTLTextureUsageUnknown\s*&&")
+        for name in ("destination-texture-unavailable", "command-after-stock-unavailable",
+                     "source-device-unavailable", "texture-device-mismatch", "texture-dimensions",
+                     "source-usage", "destination-usage", "stop-encoder-unavailable"):
+            self.assertIn('"' + name + '"', backend)
+        self.assertNotIn('"texture-compatibility"', backend)
+        self.assertIn('@"version": @"0.1.4"', backend)
+        self.assertIn("recorded[GF_FOLDER_MAX_SLOTS]", backend)
+        self.assertIn("count < limit", backend)
+        self.assertIn("? 8 : 64", backend)
+        snapshot = backend.split("struct GFRenderSnapshot {", 1)[1].split("};", 1)[0]
+        self.assertNotIn("id<", snapshot)
+        self.assertNotIn("*", snapshot)
+        for field in ("width", "height", "pixelFormat", "usage", "geometry", "time", "slot"):
+            self.assertIn('@"' + field + '"', backend)
+        self.assertIn("PASS unknown_usage_and_post_stock_resources", fixture_source())
 
     def test_fixture_generation_and_coverage(self):
         source = fixture_source()

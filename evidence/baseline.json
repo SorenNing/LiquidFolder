@@ -810,7 +810,7 @@
     {
       "path": "backboard/GFBackboardRender.mm",
       "baselineSHA256": "599ae3c94d6e99c787b5a85b5b35138e2937d46b9f009127290ec072803c2a2a",
-      "actualSHA256": "429d574653760ea8e9ae2b918d1c0110107a3f6f6159cb2a2f6aa372abe366f5",
+      "actualSHA256": "a66f915fc964814a4634db7d88575942b3d2e41dc9eef70e76555ef203f088d4",
       "prefixNormalizedEqual": false,
       "diff": "evidence/GFBackboardRender.mm.diff"
     },
@@ -838,7 +838,7 @@
     {
       "path": "backboard/GFTheseusClearRenderer.mm",
       "baselineSHA256": "42645edbd9d649fa849858dea355491e1b5f9563a4d6a341ad7d5d0eba28d641",
-      "actualSHA256": "9b3b560cd1601c77d2da336b3194ada8f0618880992caacfdcba299e7b5d03bc",
+      "actualSHA256": "1c4ec52544a472d2a9d8724a5cebffa43c3a3bfd5d76b0ccb364f15b9af3cf7f",
       "prefixNormalizedEqual": false,
       "diff": "evidence/GFTheseusClearRenderer.mm.diff"
     }

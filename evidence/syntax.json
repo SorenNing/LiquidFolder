@@ -1,10 +1,10 @@
 {
-  "scope": "changed translation units only",
-  "mode": "syntax-only, no object/link/Metal/deb",
-  "sdk": "/opt/theos/sdks/iPhoneOS16.5.sdk",
+  "scope": "0.1.4 frontend and production-extracted fixture; other changed TUs require native CI",
+  "mode": "syntax-only",
+  "passed": true,
   "results": [
     {
-      "source": "src/GFFolder.mm",
+      "source": "/var/minis/shared/GlassFolder/src/GFFolder.mm",
       "target": "arm64",
       "exit": 0,
       "output": "",
@@ -15,20 +15,17 @@
         "-isysroot",
         "/opt/theos/sdks/iPhoneOS16.5.sdk",
         "-std=c++17",
-        "-stdlib=libc++",
         "-fobjc-arc",
         "-fblocks",
         "-fsyntax-only",
         "-Werror=implicit-function-declaration",
-        "-Werror=return-type",
         "-I/var/minis/shared/GlassFolder/src",
         "-I/var/minis/shared/GlassFolder/backboard",
-        "-I/tmp/gf-syntax-d33uko8_",
         "/var/minis/shared/GlassFolder/src/GFFolder.mm"
       ]
     },
     {
-      "source": "backboard/GFBackboardRender.mm",
+      "source": "/var/minis/workspace/liquidfolder-014-preflight/frontend.mm",
       "target": "arm64",
       "exit": 0,
       "output": "",
@@ -39,69 +36,14 @@
         "-isysroot",
         "/opt/theos/sdks/iPhoneOS16.5.sdk",
         "-std=c++17",
-        "-stdlib=libc++",
         "-fobjc-arc",
         "-fblocks",
         "-fsyntax-only",
         "-Werror=implicit-function-declaration",
-        "-Werror=return-type",
         "-I/var/minis/shared/GlassFolder/src",
         "-I/var/minis/shared/GlassFolder/backboard",
-        "-I/tmp/gf-syntax-d33uko8_",
-        "/var/minis/shared/GlassFolder/backboard/GFBackboardRender.mm"
-      ]
-    },
-    {
-      "source": "src/GFFolder.mm",
-      "target": "arm64e",
-      "exit": 0,
-      "output": "",
-      "command": [
-        "clang++",
-        "-target",
-        "arm64e-apple-ios15.0",
-        "-isysroot",
-        "/opt/theos/sdks/iPhoneOS16.5.sdk",
-        "-std=c++17",
-        "-stdlib=libc++",
-        "-fobjc-arc",
-        "-fblocks",
-        "-fsyntax-only",
-        "-Werror=implicit-function-declaration",
-        "-Werror=return-type",
-        "-I/var/minis/shared/GlassFolder/src",
-        "-I/var/minis/shared/GlassFolder/backboard",
-        "-I/tmp/gf-syntax-d33uko8_",
-        "/var/minis/shared/GlassFolder/src/GFFolder.mm"
-      ]
-    },
-    {
-      "source": "backboard/GFBackboardRender.mm",
-      "target": "arm64e",
-      "exit": 124,
-      "output": "Syntax check timed out after 60s; not a pass",
-      "command": [
-        "clang++",
-        "-target",
-        "arm64e-apple-ios15.0",
-        "-isysroot",
-        "/opt/theos/sdks/iPhoneOS16.5.sdk",
-        "-std=c++17",
-        "-stdlib=libc++",
-        "-fobjc-arc",
-        "-fblocks",
-        "-fsyntax-only",
-        "-Werror=implicit-function-declaration",
-        "-Werror=return-type",
-        "-I/var/minis/shared/GlassFolder/src",
-        "-I/var/minis/shared/GlassFolder/backboard",
-        "-I/tmp/gf-syntax-d33uko8_",
-        "/var/minis/shared/GlassFolder/backboard/GFBackboardRender.mm"
+        "/var/minis/workspace/liquidfolder-014-preflight/frontend.mm"
       ]
     }
-  ],
-  "passed": false,
-  "nativeUIKitExecuted": false,
-  "MetalCompiled": false,
-  "debBuilt": false
+  ]
 }

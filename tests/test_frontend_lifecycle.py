@@ -54,6 +54,10 @@ typedef NS_ENUM(NSInteger, UIUserInterfaceStyle) { UIUserInterfaceStyleLight=1, 
 @end
 @implementation GFTestMaterial
 @end
+@interface GFTestLibrary:UIView
+@end
+@implementation GFTestLibrary
+@end
 @interface GFTestFilter:NSObject
 @property(copy) NSString *type;
 @property double inputRadius;
@@ -99,6 +103,7 @@ def fixture_source():
     # lifecycle IMP installers. Core functions/classes below are copied verbatim.
     core=source[source.index('static bool GFUsedSlots'):source.index('// Each class gets an owned method entry')]
     core=core.replace('@"CABackdropLayer"','@"GFTestBackdropLayer"').replace('@"CAFilter"','@"GFTestFilter"').replace('@"MTMaterialView"','@"GFTestMaterial"')
+    core=core.replace('@"SBHLibraryCategoryPodBackgroundView"','@"GFTestLibrary"')
     return PREFIX+core+CASES
 
 CASES=r'''
@@ -147,7 +152,7 @@ int main(void) { @autoreleasepool {
     layer.filters=@[updated];
     CHECK(layer.filterWrites==writes); // no stock/empty frame was submitted
     CHECK([Type(layer) isEqual:name]); CHECK(binding.originalFilters.firstObject==updated);
-    CHECK(fabs(owner.layer.shadowOpacity-0.0192)<0.000001);
+    CHECK(fabs(owner.layer.shadowOpacity-0.03456)<0.000001);
     CHECK(fabs(owner.layer.shadowRadius-2.8)<0.00001);
     CHECK(fabs(owner.layer.shadowOffset.width)<0.00001 && fabs(owner.layer.shadowOffset.height-8.03)<0.00001);
     CHECK(owner.layer.shadowPath!=NULL);
@@ -186,8 +191,47 @@ int main(void) { @autoreleasepool {
     CALayer *root=[CALayer layer]; GFTestBackdropLayer *extra=[GFTestBackdropLayer layer];
     root.sublayers=@[other,extra]; UIView *ambiguous=[UIView new]; ambiguous.layer=root;
     CHECK(GFNativeBackdrop(ambiguous)==nil);
+    // Library background may BE the native backdrop, with no MTMaterialView.
+    GFTestLibrary *library=[GFTestLibrary new]; library.window=window;
+    library.bounds=CGRectMake(0,0,170,170);
+    GFTestBackdropLayer *libraryLayer=[GFTestBackdropLayer layer];
+    libraryLayer.bounds=library.bounds; libraryLayer.cornerRadius=32;
+    libraryLayer.filters=@[stock]; library.layer=libraryLayer;
+    CHECK(GFMaterial(library)==nil); CHECK(GFBackdropHost(library)==library);
+    GFRefresh(library);
+    GFFolderBinding *libraryBinding=objc_getAssociatedObject(library,&GFBindingKey);
+    CHECK(libraryBinding.active && libraryBinding.material==library);
+    CHECK(libraryBinding.backdrop==libraryLayer && library.subviews.count==0);
+    CHECK([Type(libraryLayer) hasPrefix:@GF_FOLDER_FILTER_PREFIX]);
+    // A nested native backdrop is supported without touching sibling icons.
+    GFTestLibrary *nested=[GFTestLibrary new]; nested.window=window; nested.bounds=library.bounds;
+    CALayer *wrapper=[CALayer layer]; GFTestBackdropLayer *nestedLayer=[GFTestBackdropLayer layer];
+    nestedLayer.bounds=nested.bounds; nestedLayer.filters=@[stock];
+    wrapper.sublayers=@[nestedLayer]; nested.layer.sublayers=@[wrapper];
+    GFRefresh(nested);
+    CHECK(((GFFolderBinding *)objc_getAssociatedObject(nested,&GFBindingKey)).backdrop==nestedLayer);
+    // Ambiguous category background: refuse; never pick the first backdrop.
+    GFTestLibrary *multiple=[GFTestLibrary new]; multiple.window=window; multiple.bounds=library.bounds;
+    GFTestBackdropLayer *left=[GFTestBackdropLayer layer],*right=[GFTestBackdropLayer layer];
+    left.bounds=right.bounds=multiple.bounds; left.filters=right.filters=@[stock];
+    multiple.layer.sublayers=@[left,right]; GFRefresh(multiple);
+    CHECK(objc_getAssociatedObject(multiple,&GFBindingKey)==nil);
+    CHECK(left.filters.firstObject==stock && right.filters.firstObject==stock);
+    // Ordinary views cannot use this category-only self-layer admission.
+    UIView *unrelated=[UIView new]; unrelated.window=window; unrelated.bounds=library.bounds;
+    GFTestBackdropLayer *unrelatedLayer=[GFTestBackdropLayer layer];
+    unrelatedLayer.bounds=unrelated.bounds; unrelatedLayer.filters=@[stock]; unrelated.layer=unrelatedLayer;
+    GFRefresh(unrelated); CHECK(objc_getAssociatedObject(unrelated,&GFBindingKey)==nil);
+    CHECK(unrelatedLayer.filters.firstObject==stock);
+    // Never steal a layer already bound to a different target.
+    GFTestLibrary *second=[GFTestLibrary new]; second.window=window; second.bounds=library.bounds;
+    second.layer=libraryLayer; GFRefresh(second);
+    CHECK(objc_getAssociatedObject(second,&GFBindingKey)==nil);
+    CHECK(GFAssociatedBinding(libraryLayer,&GFLayerBindingKey)==libraryBinding);
+    puts("LIBRARY_NATIVE_BACKDROP_OK self=1 nested=1 ambiguous_rejected=1 unrelated_rejected=1 owner_preserved=1");
     // Only explicit disable restores the latest system recipe/configuration.
-    GFEnabledCache=NO; GFRefresh(owner);
+    GFEnabledCache=NO; GFRefresh(owner); GFRefresh(library); GFRefresh(nested);
+    CHECK(libraryLayer.filters.firstObject==stock && nestedLayer.filters.firstObject==stock);
     CHECK(objc_getAssociatedObject(owner,&GFBindingKey)==nil);
     CHECK(layer.filters.firstObject==updated); CHECK(layer.scale==0.25);
     CHECK(replacement.filters.firstObject==stock); CHECK(replacement.scale==0.5);

@@ -20,7 +20,9 @@ class LightingGain(unittest.TestCase):
         self.assertEqual(inverse,original)
         with tempfile.TemporaryDirectory(prefix='gf-lighting-proof-') as d:
             output=Path(d)/'Folder.metal';proof=lighting.build(output)
-            self.assertEqual(proof['increasePercent'],60);self.assertEqual(proof['gain'],1.6)
+            self.assertEqual(proof['increasePercent'],188);self.assertEqual(proof['gain'],2.88)
+            self.assertEqual(proof['increaseOverPreviousPercent'],80)
+            self.assertAlmostEqual(proof['gain']/proof['previousGain'],1.8)
             self.assertEqual(output.read_text(),generated)
             self.assertTrue(proof['geometryAndRefractionUnchanged'])
             self.assertTrue(proof['clearBlurUnchanged'])
@@ -31,8 +33,8 @@ class LightingGain(unittest.TestCase):
                              '9a0daa5bb42a79b21cfab489edbe44d7e22297fc9646f073b844d5a54ae984d9')
             shadow=proof['nativeShadow']
             self.assertEqual(shadow['color'],'black')
-            self.assertAlmostEqual(shadow['baseOpacity']*shadow['gain'],0.0192)
-            self.assertEqual(shadow['opacity'],0.0192)
+            self.assertAlmostEqual(shadow['baseOpacity']*shadow['gain'],0.03456)
+            self.assertEqual(shadow['opacity'],0.03456)
             self.assertEqual(shadow['sigmaPt'],2.8)
             self.assertEqual(shadow['offsetPt'],[0.0,8.03])
             self.assertEqual(shadow['shaderAmount'],0.0)
@@ -92,7 +94,7 @@ static int samples=0;
 static bool check(float d, float nx, float ny, bool dark) {
  double expected=shade(d,nx,ny,dark);
  float actual=gfFolderPlatterShadeAlpha(d,nx,ny,dark);
- double boosted=std::min(std::max(expected*1.6,0.0),1.0);
+ double boosted=std::min(std::max(expected*2.88,0.0),1.0);
  float opacity=clamp(gfFolderEdgeAmplitude(actual),0.0f,1.0f);
  ++samples;
  if (std::abs(gfFolderPlatterCoverage(d,nx,ny)-coverage(d,nx,ny))>3e-6
@@ -108,9 +110,9 @@ int main() {
  if (gfFolderEdgeAmplitude(0.0f)!=0.0f) return 1;
  for(int i=-100000;i<=100000;++i) {
    float value=float(i)/100000.0f;
-   double expected=double(value)*1.6;
+   double expected=double(value)*2.88;
    float actual=gfFolderEdgeAmplitude(value);
-   if(std::fabs(double(actual)-expected)>1.3e-7) return 2;
+   if(std::fabs(double(actual)-expected)>4.0e-7) return 2;
  }
  // Fixed source landmarks prevent a mutually wrong helper/oracle from passing.
  if (std::abs(gfFolderPlatterShadeAlpha(0.5f,1,0,true)-0.70f)>1e-7) return 3;
@@ -133,7 +135,7 @@ int main() {
            if (!check(cut+float(ring)+jitter,nx,ny,dark)) return 10;
    }
  }
- std::puts("LIGHTING_GAIN_OK samples=200001 gain=1.6 zero_preserved=1");
+ std::puts("LIGHTING_GAIN_OK samples=200001 gain=2.88 zero_preserved=1");
  std::printf("PLATTER_SHADE_OK samples=%d AA=1 units=physical_px gain_once=1\n",samples);
  return 0;
 }

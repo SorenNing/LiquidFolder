@@ -214,6 +214,7 @@ static void GFInstallLayerHook(void) {
 @property(nonatomic) BOOL pending;
 @property(nonatomic) BOOL scheduled;
 @property(nonatomic) BOOL refreshing;
+@property(nonatomic) uint32_t diagnosticReasons;
 @property(nonatomic) NSUInteger nativeDepth;
 @property(nonatomic,strong) GFFolderBinding *previousBinding;
 @property(nonatomic) NSUInteger previousGeneration;
@@ -359,6 +360,14 @@ static CALayer *GFNativeBackdrop(UIView *material) {
     }
     return found;
 }
+// Desktop folders keep the strict direct-MTMaterialView selection. App Library
+// owns a dedicated background view instead: its backing layer, or a descendant
+// layer, can itself be the backdrop without any direct MTMaterialView child.
+static UIView *GFBackdropHost(UIView *view) {
+    Class library=NSClassFromString(@"SBHLibraryCategoryPodBackgroundView");
+    if (library && [view isKindOfClass:library]) return view;
+    return GFMaterial(view);
+}
 // The native host casts the external shadow. A backdrop filter is clipped by
 // its own native mask and cannot synthesize pixels outside that mask. This does
 // not mount another view/layer or interfere with the native material/animations.
@@ -388,7 +397,7 @@ static void GFUpdateNativeShadow(UIView *view,UIView *material,CGFloat radius) {
         state.shadowRect=CGRectNull;
     }
     [CATransaction begin]; [CATransaction setDisableActions:YES];
-    if (host.shadowOpacity!=0.0192f) host.shadowOpacity=0.0192f;
+    if (host.shadowOpacity!=0.03456f) host.shadowOpacity=0.03456f;
     if (fabs(host.shadowRadius-2.8)>0.0001) host.shadowRadius=2.8;
     if (fabs(host.shadowOffset.width)>0.0001 || fabs(host.shadowOffset.height-8.03)>0.0001)
         host.shadowOffset=CGSizeMake(0,8.03);
@@ -407,6 +416,34 @@ static void GFUpdateNativeShadow(UIView *view,UIView *material,CGFloat radius) {
         state.shadowRect=rect; state.shadowCorner=radius;
     }
     [CATransaction commit];
+}
+static void GFFrontendDiagnostic(UIView *view,UIView *host,NSString *reason,unsigned code) {
+    GFFolderLifecycle *state=GFLifecycle(view);
+    static unsigned count=0;
+    if (code>=32 || (state.diagnosticReasons&(1u<<code)) || count>=32) return;
+    state.diagnosticReasons|=1u<<code; ++count;
+    NSMutableArray *children=[NSMutableArray array],*layers=[NSMutableArray array];
+    for (UIView *child in view.subviews) {
+        if (children.count==16) break;
+        [children addObject:NSStringFromClass(child.class)];
+    }
+    CALayer *root=host.layer ?: view.layer;
+    [layers addObject:NSStringFromClass(root.class) ?: @"nil"];
+    for (CALayer *child in root.sublayers) {
+        if (layers.count==16) break;
+        [layers addObject:NSStringFromClass(child.class)];
+    }
+    NSDictionary *event=@{@"reason":reason,@"ownerClass":NSStringFromClass(view.class),
+        @"hostClass":host?NSStringFromClass(host.class):@"nil",@"directSubviews":children,
+        @"layerClasses":layers,@"time":@([NSDate date].timeIntervalSince1970)};
+    static dispatch_queue_t queue; static dispatch_once_t once;
+    dispatch_once(&once,^{queue=dispatch_queue_create("com.ning.glassfolder.frontend-diagnostic",DISPATCH_QUEUE_SERIAL);});
+    dispatch_async(queue,^{
+        static NSMutableArray *events; if (!events) events=[NSMutableArray array];
+        [events addObject:event];
+        NSData *data=[NSJSONSerialization dataWithJSONObject:@{@"version":@"0.1.4",@"events":events} options:0 error:nil];
+        [data writeToFile:@"/var/mobile/Library/Accessibility/gf-frontend-state.json" options:NSDataWritingAtomic error:nil];
+    });
 }
 static void GFRestore(GFFolderBinding *binding) {
     if (!binding) return;
@@ -469,10 +506,21 @@ static void GFRefreshBody(UIView *view) {
         if (binding.active) GFApply(binding,binding.filterName,binding.probe);
         return; // keep the same native layer throughout window transitions
     }
-    UIView *material=GFMaterial(view);
-    if (!material || CGRectIsEmpty(material.bounds)) { GFDefer(view,binding); return; }
+    UIView *material=GFBackdropHost(view);
+    if (!material || CGRectIsEmpty(material.bounds)) {
+        GFFrontendDiagnostic(view,material,@"host-absent-or-empty",0);
+        GFDefer(view,binding); return;
+    }
     CALayer *layer=GFNativeBackdrop(material);
-    if (!layer || CGRectIsEmpty(layer.bounds)) { GFDefer(view,binding); return; }
+    if (!layer || CGRectIsEmpty(layer.bounds)) {
+        GFFrontendDiagnostic(view,material,@"backdrop-absent-ambiguous-or-empty",1);
+        GFDefer(view,binding); return;
+    }
+    GFFolderBinding *ownerOfLayer=GFAssociatedBinding(layer,&GFLayerBindingKey);
+    if (ownerOfLayer && ownerOfLayer.owner!=view) {
+        GFFrontendDiagnostic(view,material,@"backdrop-owned-by-another-target",2);
+        GFDefer(view,binding); return;
+    }
     if (binding && (binding.material!=material || binding.backdrop!=layer)) {
         // Keep the outgoing filter through the transition; retire it once the
         // new native layer is active, or after a bounded two-second grace.
@@ -530,6 +578,7 @@ static void GFRefreshBody(UIView *view) {
     // the shared geometry state instead of swapping CAFilter identities.
     NSString *name=[NSString stringWithFormat:@GF_FOLDER_FILTER_PREFIX "%u.light.v0",binding.slot];
     if (GFApply(binding,name,ready==GF_FOLDER_READY_PROBE_FALLBACK)) {
+        GFFrontendDiagnostic(view,material,@"bound-native-backdrop",3);
         GFCancelRetry(lifecycle);
         // Do not restore the outgoing native layer while UIKit may still be
         // cross-fading it. The bounded retirement above releases its IPC slot.
