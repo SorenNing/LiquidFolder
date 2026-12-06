@@ -26,7 +26,7 @@ class Contracts(unittest.TestCase):
     def test_radius_is_standard_confirmed_or_fallback(self):
         self.assertIn('material.layer.cornerRadius',S)
         self.assertIn('!v.clipsToBounds',S)
-        self.assertIn('radius <= 0) { GFRestore(binding); return; }',S)
+        self.assertIn('radius=layer.cornerRadius',S)
         self.assertNotIn('valueForKey:@"cornerRadius"',S)
     def test_slot_lifetime_is_reclaimed(self):
         self.assertNotIn('nextSlot',S)
@@ -34,34 +34,33 @@ class Contracts(unittest.TestCase):
         self.assertIn('GFFolderReleaseSlot',S)
         self.assertIn('[CATransaction setCompletionBlock:',S)
         self.assertIn('objc_setAssociatedObject(owner,&GFBindingKey,nil',S)
-    def test_stock_restoration(self):
-        self.assertIn('binding.material.hidden = binding.originalHidden',S)
-        self.assertIn('notify_set_state(binding.token,0)',S)
-        self.assertIn('binding.glass.layer.filters = nil',S)
-    def test_opacity_and_absolute_animation_time(self):
-        self.assertIn('@"opacity"',S)
-        self.assertIn('glass.alpha = material.alpha',S)
-        self.assertIn('animation.beginTime <= 0',S)
-        self.assertIn('[glass.layer removeAllAnimations]',S)
-        self.assertIn('[glass.layer addAnimation:anim forKey:key]',S)
-        self.assertIn('[[material.layer animationForKey:key] copy]',S)
-        self.assertIn('anim.delegate = nil;',S)
+    def test_original_geometry_and_animation_untouched(self):
+        for forbidden in ('GFFolderBackdropView','insertSubview','removeFromSuperview','addAnimation:',
+                          'removeAllAnimations','material.hidden =','glass.alpha','originalHidden'):
+            self.assertNotIn(forbidden,S)
+        self.assertIn('GFNativeBackdrop(material)',S)
+        self.assertIn('layer.filters = @[filter]',S)
+        self.assertIn('GFInstallLayerHook();',S)
+        self.assertIn('GFMaterialHooks',S)
+        self.assertIn('if (!view.window)',S)
+        defer=S[S.index('static void GFDefer('):S.index('static NSHashTable<UIView *> *GFSeen(void) {')]
+        self.assertNotIn('GFRestore(binding)',defer)
     def test_no_new_capture_or_resident_poll(self):
         for bad in ('CADisplayLink','NSTimer','dispatch_source_create','drawViewHierarchy','renderInContext','UIGraphicsBegin','snapshotViewAfterScreenUpdates'):
             self.assertNotIn(bad,S+R+B+T)
         self.assertIn('if (++attempts >= 40)',B)
     def test_geometry_dirty_and_notify_check(self):
-        self.assertIn('if (packed != binding.packed)',S)
+        self.assertIn('if (packed!=binding.packed)',S)
         self.assertIn('notify_check(token, &changed)',R)
         self.assertIn('GF_FOLDER_MAX_SLOTS * 4',B)
-    def test_backend_failure_notifies_restore(self):
-        self.assertIn('void GFBackboardDisableAfterRenderFailure(void)',B)
-        self.assertIn('PublishReadyState(GF_FOLDER_READY_OFF, true)',B)
+    def test_backend_failure_keeps_replacement(self):
+        self.assertNotIn('GFBackboardDisableAfterRenderFailure',B+R)
         self.assertIn('if (!GFTheseusRenderToDestination',R)
         self.assertIn('MTLCommandBufferStatusError',R)
         self.assertEqual(T.count('if (!EncodeBlurPass('),1)
         self.assertIn('static bool EncodeBlurPass',T)
         self.assertIn('if (!enc) return false',T)
+        self.assertIn('GFRenderDiagnostic',R)
     def test_half_resolution_native_final(self):
         self.assertIn('NSUInteger blurW = (srcW >= 64) ? ((srcW + 1) / 2) : srcW;',T)
         self.assertIn('NSUInteger blurH = (srcH >= 32) ? ((srcH + 1) / 2) : srcH;',T)
@@ -82,19 +81,19 @@ class Contracts(unittest.TestCase):
         cfg=json.loads((P/'packaging/config.json').read_text())
         self.assertEqual(cfg['displayName'],'液态文件夹')
         control=(P/'control').read_text()
-        for text in ('Name: 液态文件夹','Maintainer: Ning','Author: Ning&Vadim Drobinin&Hung Phan'): self.assertIn(text,control)
+        for text in ('Name: 液态文件夹','Maintainer: Ning','Author: Ning'): self.assertIn(text,control)
         self.assertFalse((P/'prefs').exists()); self.assertFalse((P/'assets').exists())
         self.assertIn('CFSTR("Enabled")',S)
     def test_injection_filters_exact(self):
         for folder,bundle in [('src','com.apple.springboard'),('backboard','com.apple.backboardd')]:
             self.assertEqual(plistlib.loads((P/folder/'Filter.plist').read_bytes()),{'Filter':{'Bundles':[bundle]}})
     def test_manual_workflow_only_and_no_retry(self):
-        import yaml
-        workflow=yaml.load((P/'.github/workflows/build-manual.yml').read_text(),Loader=yaml.BaseLoader)
-        self.assertEqual(set(workflow['on']),{'workflow_dispatch'})
-        self.assertEqual(workflow['jobs']['build']['strategy']['matrix']['scheme'],['rootless','roothide'])
-        self.assertEqual(workflow['jobs']['build']['runs-on'],'macos-latest')
-        self.assertIn('test "$GITHUB_RUN_ATTEMPT" = 1',workflow['jobs']['build']['steps'][0]['run'])
+        workflow=(P/'.github/workflows/build-manual.yml').read_text()
+        self.assertIn('\non:\n  workflow_dispatch:',workflow)
+        self.assertNotIn('\n  push:',workflow); self.assertNotIn('\n  pull_request:',workflow)
+        self.assertIn('scheme: [rootless, roothide]',workflow)
+        self.assertIn('runs-on: macos-latest',workflow)
+        self.assertIn('test "$GITHUB_RUN_ATTEMPT" = 1',workflow)
         self.assertFalse(any(p.name!='build-manual.yml' for p in (P/'.github/workflows').iterdir()))
     def test_default_does_not_build(self):
         text=(P/'Makefile').read_text(); self.assertNotIn('all: build',text)

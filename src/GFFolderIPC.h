@@ -8,6 +8,7 @@
 #define GF_FOLDER_BACKBOARD_READY_STATE    "com.ning.glassfolder.backboard.ready"
 #define GF_FOLDER_BACKBOARD_READY_NOTIFY   "com.ning.glassfolder/BackboardReady"
 #define GF_FOLDER_BACKBOARD_SAFEMODE_NOTIFY "com.ning.glassfolder/BackboarddSafeMode"
+#define GF_FOLDER_RENDER_DIAGNOSTIC_PATH    "/var/mobile/Library/Accessibility/gf-render-state.json"
 
 // Bounded active slots, reclaimed after the layer-removal transaction completes.
 #define GF_FOLDER_MAX_SLOTS 512U

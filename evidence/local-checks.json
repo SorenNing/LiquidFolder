@@ -9,7 +9,25 @@
         "tests/test_contracts.py"
       ],
       "exit": 0,
-      "output": "test_backend_failure_notifies_restore (__main__.Contracts.test_backend_failure_notifies_restore) ... ok\ntest_default_does_not_build (__main__.Contracts.test_default_does_not_build) ... ok\ntest_direct_unambiguous_material (__main__.Contracts.test_direct_unambiguous_material) ... ok\ntest_geometry_dirty_and_notify_check (__main__.Contracts.test_geometry_dirty_and_notify_check) ... ok\ntest_half_resolution_native_final (__main__.Contracts.test_half_resolution_native_final) ... ok\ntest_injection_filters_exact (__main__.Contracts.test_injection_filters_exact) ... ok\ntest_manual_workflow_only_and_no_retry (__main__.Contracts.test_manual_workflow_only_and_no_retry) ... ok\ntest_names_authorship_and_no_extra_features (__main__.Contracts.test_names_authorship_and_no_extra_features) ... ok\ntest_no_new_capture_or_resident_poll (__main__.Contracts.test_no_new_capture_or_resident_poll) ... ok\ntest_no_parent_imp_mutation (__main__.Contracts.test_no_parent_imp_mutation) ... ok\ntest_only_two_target_classes (__main__.Contracts.test_only_two_target_classes) ... ok\ntest_opacity_and_absolute_animation_time (__main__.Contracts.test_opacity_and_absolute_animation_time) ... ok\ntest_package_parser_rejects_fake_unsigned_macho (__main__.Contracts.test_package_parser_rejects_fake_unsigned_macho) ... ok\ntest_python_parse_without_execution (__main__.Contracts.test_python_parse_without_execution) ... ok\ntest_radius_is_standard_confirmed_or_fallback (__main__.Contracts.test_radius_is_standard_confirmed_or_fallback) ... ok\ntest_slot_lifetime_is_reclaimed (__main__.Contracts.test_slot_lifetime_is_reclaimed) ... ok\ntest_stock_restoration (__main__.Contracts.test_stock_restoration) ... ok\ntest_vendor_and_optics_proof_is_current (__main__.Contracts.test_vendor_and_optics_proof_is_current) ... ok\n\n----------------------------------------------------------------------\nRan 18 tests in 2.373s\n\nOK\n"
+      "output": "test_backend_failure_keeps_replacement (__main__.Contracts.test_backend_failure_keeps_replacement) ... ok\ntest_default_does_not_build (__main__.Contracts.test_default_does_not_build) ... ok\ntest_direct_unambiguous_material (__main__.Contracts.test_direct_unambiguous_material) ... ok\ntest_geometry_dirty_and_notify_check (__main__.Contracts.test_geometry_dirty_and_notify_check) ... ok\ntest_half_resolution_native_final (__main__.Contracts.test_half_resolution_native_final) ... ok\ntest_injection_filters_exact (__main__.Contracts.test_injection_filters_exact) ... ok\ntest_manual_workflow_only_and_no_retry (__main__.Contracts.test_manual_workflow_only_and_no_retry) ... ok\ntest_names_authorship_and_no_extra_features (__main__.Contracts.test_names_authorship_and_no_extra_features) ... ok\ntest_no_new_capture_or_resident_poll (__main__.Contracts.test_no_new_capture_or_resident_poll) ... ok\ntest_no_parent_imp_mutation (__main__.Contracts.test_no_parent_imp_mutation) ... ok\ntest_only_two_target_classes (__main__.Contracts.test_only_two_target_classes) ... ok\ntest_original_geometry_and_animation_untouched (__main__.Contracts.test_original_geometry_and_animation_untouched) ... ok\ntest_package_parser_rejects_fake_unsigned_macho (__main__.Contracts.test_package_parser_rejects_fake_unsigned_macho) ... ok\ntest_python_parse_without_execution (__main__.Contracts.test_python_parse_without_execution) ... ok\ntest_radius_is_standard_confirmed_or_fallback (__main__.Contracts.test_radius_is_standard_confirmed_or_fallback) ... ok\ntest_slot_lifetime_is_reclaimed (__main__.Contracts.test_slot_lifetime_is_reclaimed) ... ok\ntest_vendor_and_optics_proof_is_current (__main__.Contracts.test_vendor_and_optics_proof_is_current) ... ok\n\n----------------------------------------------------------------------\nRan 17 tests in 0.861s\n\nOK\n"
+    },
+    {
+      "label": "backend production-entry regression (native skipped off macOS)",
+      "command": [
+        "/usr/bin/python3",
+        "tests/test_backend_lifecycle.py"
+      ],
+      "exit": 0,
+      "output": "test_fixture_generation_and_coverage (__main__.BackendLifecycle.test_fixture_generation_and_coverage) ... ok\ntest_frame_failures_cannot_disable_backend_or_publish_ready (__main__.BackendLifecycle.test_frame_failures_cannot_disable_backend_or_publish_ready) ... ok\ntest_native_execute_render_recovery (__main__.BackendLifecycle.test_native_execute_render_recovery) ... skipped 'SKIP: native Objective-C++ execution requires Darwin/macOS Foundation, Metal and the Apple SDK; Linux cannot execute MacFoundation. Static contracts and fixture generation still run.'\ntest_retired_geometry_is_stock_only_before_metal_validation (__main__.BackendLifecycle.test_retired_geometry_is_stock_only_before_metal_validation) ... ok\n\n----------------------------------------------------------------------\nRan 4 tests in 0.083s\n\nOK (skipped=1)\n"
+    },
+    {
+      "label": "frontend direct-native-layer regression (native skipped off macOS)",
+      "command": [
+        "/usr/bin/python3",
+        "tests/test_frontend_lifecycle.py"
+      ],
+      "exit": 0,
+      "output": "test_direct_layer_contract (__main__.Frontend.test_direct_layer_contract) ... ok\ntest_native_core_on_macos (__main__.Frontend.test_native_core_on_macos) ... skipped 'macOS Foundation/QuartzCore execution unavailable on Linux'\n\n----------------------------------------------------------------------\nRan 2 tests in 0.006s\n\nOK (skipped=1)\n"
     },
     {
       "label": "HOST portable test executable (NOT iOS codegen)",
@@ -20,7 +38,7 @@
         "-Isrc",
         "tests/portable.cpp",
         "-o",
-        "/tmp/gf-host-only-_sh5zkt7/portable-test"
+        "/tmp/gf-host-only-q42i_tte/portable-test"
       ],
       "exit": 0,
       "output": ""
@@ -28,7 +46,7 @@
     {
       "label": "HOST portable lifecycle and geometry execution",
       "command": [
-        "/tmp/gf-host-only-_sh5zkt7/portable-test"
+        "/tmp/gf-host-only-q42i_tte/portable-test"
       ],
       "exit": 0,
       "output": "PASS: 5000 geometry roundtrips; invalid values; 512 simultaneous isolated slots; capacity fail-closed; 100000 reclaimed lifetimes\n"
@@ -60,27 +78,29 @@
   ],
   "sourceSHA256": {
     "src/Filter.plist": "e7dc57a8e03d8bfbdcc532669806e91849452e5974645aad9dffde2d6e2a90d5",
-    "src/GFFolder.mm": "7b49c748a230e1675a4258d37f46660682dd40900e8f3c17cd9f72d65f79217a",
-    "src/GFFolderIPC.h": "72bc7db37b9a09b15eac50a48bd34ace04f133443c767aa870abde1d71204cb0",
+    "src/GFFolder.mm": "ee8db90e7b65b8ea64642057fcdaf2858e48623a8424fca5d51167e0694c513a",
+    "src/GFFolderIPC.h": "b5a5717c81245964dcffb8294330b99cb8bd1700bdfaa6a042c5b618d5a21af4",
     "src/GFFolderSlots.h": "7ea8bb13a87f03080dc9d5c6ed9429407798308acd812eb32a4e51765ca7deef",
     "backboard/Filter.plist": "1480f0ce823af1e91d86e5c574bcdeef8142490774ce5873497df822d49ff644",
-    "backboard/GFBackboardRegister.mm": "362a3e9032157ee177e5e34bf2059742682750c7c5c65974bcd2e53a5173a54f",
-    "backboard/GFBackboardRender.h": "d1229df3b972a1aebd422a72b1c618895782dd1614d41949fefb2fa81f39769b",
-    "backboard/GFBackboardRender.mm": "1a3ed4010f512915b88dc68d2963a5b48e15d2e478b44bf0c202d686addd9126",
+    "backboard/GFBackboardRegister.mm": "b966b06c60eaf365a22faea9cc7bd19da54a9384e886fb768ba6975a3428d139",
+    "backboard/GFBackboardRender.h": "45374a86579aea056f26ee7c74e83cd669992d8a87ce7e741ce061df19f38946",
+    "backboard/GFBackboardRender.mm": "54d23cdba5f5c9f2284a533f10bfe0d1642a5f5d96a24fa043ec14b47a126449",
     "backboard/GFBackboardResolver.h": "ce603f6a86c75e9efda245367d77dee6fcfbd20b0337b16d1f7fcc127c81c6c6",
     "backboard/GFBackboardResolver.mm": "c4fb53345931f8eafedc355357a776f9732d2424f28b55b4f39b1f1b825b3565",
     "backboard/GFTheseusClearRenderer.h": "118d9f466ff6e450a8ab1853f890ffcfc5ba183ec80093fc165d080fea3e559c",
     "backboard/GFTheseusClearRenderer.mm": "9b3b560cd1601c77d2da336b3194ada8f0618880992caacfdcba299e7b5d03bc",
     "tools/audit-baseline.py": "3ccd567926828416bb7ffd1509c002a16e3b1618b5ccb7baf52877f4d35889b1",
-    "tools/build-manual.py": "a5fe93d2e8d52354d685e2806caa77e8ba54b37f5a350ae281f443f74d7efdcb",
-    "tools/check-local.py": "0a38463be2687ab7eb2c2303a4c1b64e5b2494273efeaa223dad4d70e278ebcd",
+    "tools/build-manual.py": "45409df196f4b0b53febaeb808d696a12173e7a69b3fc04eece9fb1dd9abcfb9",
+    "tools/check-local.py": "b56ceb9fca6d8e5871f146d66f09cb810e77194fee56e5f1708d98fb4e4117ba",
     "tools/check-syntax.py": "5718309c8f0aa5325c0909066615eca2181479ab9a93b9fe8546f2bbe2032f4e",
     "tools/mkdeb.py": "e77a5dc9bc1a29c0e5185f2d1def727f9acb1b49f720fe9f323e8c21ecb6cce4",
-    "tools/verify-package.py": "71ca6349b6a5a24ba6505a841e4e72716e83d966261a109acc3d36cd91418fc8",
+    "tools/verify-package.py": "11576a2156eb8a4a6acb646d58fc49bf20e10f3cf77cf771973bf04358c85aad",
     "tests/portable.cpp": "cd87838f86245a0a8402fdc02ea5f9ef63818c7dbff83e8bc4b386503a900e92",
-    "tests/test_contracts.py": "d87aa0410f0bc362d6f1c6b0bdae5d288c9ff8c8277908e6bcb6f9f642054fed",
-    ".github/workflows/build-manual.yml": "207a2a40b0f28a69f433bb53dc70bad396e46ad2186e287685824d52e4cc2634",
-    "packaging/config.json": "cc7d78f4372959a305e14ffb5bf65155a9fc2ced47f463f5bd08a73e7559ff6a",
+    "tests/test_backend_lifecycle.py": "6723475cedd449728355f31a37f90602dd539526f21f1c84c7a17d8c3a5c7e01",
+    "tests/test_contracts.py": "4662cc898041d3a0b339a8686fe2493015493aaf5aed6a4d8da02bcf957d393e",
+    "tests/test_frontend_lifecycle.py": "68a731190fb68470706f9bb53c24d865c442bdba11accddc5e392b3ddc461eb8",
+    ".github/workflows/build-manual.yml": "e2c4d0afafaea565f0168ea3efd13b98503a5baae88604c8bfd0883af8f407d7",
+    "packaging/config.json": "dc6c74826b35732ddb868ffac32c9d3cd425c8de2f90ea16330bff271ced35e1",
     "packaging/include/roothide/LICENSE": "6fcda17dfab9672260e928a0c0917f055b9ee458d5fbf652abc58f61d0267d3c",
     "packaging/include/roothide/roothide.h": "086e3d87f45c43e705d50b5b095380d5d307fcf667e0b0259698e9b4f0dd833f",
     "packaging/stubs/PROVENANCE.md": "dd70576db09764522baa77ed9c9e36db7662e6bc488189c3dcd128108c96ee17",

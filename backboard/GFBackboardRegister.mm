@@ -340,11 +340,6 @@ static bool IsBackboardProcess(void) {
 
 } // namespace
 
-void GFBackboardDisableAfterRenderFailure(void) {
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{ PublishReadyState(GF_FOLDER_READY_OFF, true); });
-}
-
 #ifndef GF_TESTING
 __attribute__((constructor)) static void GFBackboardInit(void) {
     @autoreleasepool {

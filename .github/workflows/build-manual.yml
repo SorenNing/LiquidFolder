@@ -41,6 +41,11 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+      - name: Production render and direct-replacement lifecycle regressions
+        run: |
+          python3 tests/test_contracts.py
+          python3 tests/test_backend_lifecycle.py
+          python3 tests/test_frontend_lifecycle.py
       - name: Native Apple clang build and strict package validation
         env:
           SOURCE_DATE_EPOCH: '0'

@@ -59,7 +59,8 @@ def main():
     if args.scheme=='roothide': shutil.copyfile(P/'packaging/include/roothide/LICENSE',docs/'RootHide-LICENSE')
     total=sum(f.stat().st_size for f in stage.rglob('*') if f.is_file() and metadata not in f.parents)
     (metadata/'control').write_text(control+'Installed-Size: '+str(max(1,(total+1023)//1024))+'\n')
-    deb=out/('com.ning.glassfolder_0.1.0_'+architecture+'.deb')
+    version=dict(line.split(': ',1) for line in control.splitlines() if ': ' in line)['Version']
+    deb=out/('com.ning.glassfolder_'+version+'_'+architecture+'.deb')
     import mkdeb
     mkdeb.build(stage,deb,int(os.environ.get('SOURCE_DATE_EPOCH','0')))
     run(['python3',P/'tools/verify-package.py','--scheme',args.scheme,'--deb',deb])

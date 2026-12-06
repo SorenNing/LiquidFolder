@@ -11,6 +11,8 @@ def run(label,cmd,**kwargs):
     results.append(record); print(label,r.returncode); print(r.stdout,flush=True)
     return r.returncode==0
 run('source regression contracts',[sys.executable,'tests/test_contracts.py'])
+run('backend production-entry regression (native skipped off macOS)',[sys.executable,'tests/test_backend_lifecycle.py'])
+run('frontend direct-native-layer regression (native skipped off macOS)',[sys.executable,'tests/test_frontend_lifecycle.py'])
 with tempfile.TemporaryDirectory(prefix='gf-host-only-') as temp:
     host=str(Path(temp)/'portable-test')
     if run('HOST portable test executable (NOT iOS codegen)',['g++','-std=c++17','-O0','-Isrc','tests/portable.cpp','-o',host]):

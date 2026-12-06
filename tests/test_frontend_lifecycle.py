@@ -1,0 +1,195 @@
+"""Execute the actual direct-replacement core with minimal UIKit doubles on macOS.
+No device attach, injection, project build or GPU rendering. --emit-fixture PATH
+emits the same deterministic fixture for syntax-only checks on Linux.
+"""
+from pathlib import Path
+import argparse, subprocess, sys, tempfile, unittest
+P=Path(__file__).resolve().parents[1]
+S=P/'src/GFFolder.mm'
+PREFIX=r'''#import <Foundation/Foundation.h>
+#import <QuartzCore/QuartzCore.h>
+#import <objc/runtime.h>
+#import <objc/message.h>
+#include <notify.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <math.h>
+#include <unistd.h>
+#include "GFFolderIPC.h"
+#include "GFFolderSlots.h"
+typedef NS_ENUM(NSInteger, UIUserInterfaceStyle) { UIUserInterfaceStyleLight=1, UIUserInterfaceStyleDark=2 };
+@interface UITraitCollection:NSObject
+@property UIUserInterfaceStyle userInterfaceStyle;
+@end
+@implementation UITraitCollection
+@end
+@interface UIScreen:NSObject
+@property CGFloat scale;
+@end
+@implementation UIScreen
+@end
+@class UIWindow;
+@interface UIView:NSObject
+@property(strong) CALayer *layer;
+@property CGRect bounds;
+@property(weak) UIView *superview;
+@property(strong) NSArray<UIView *> *subviews;
+@property(weak) UIWindow *window;
+@property(strong) UITraitCollection *traitCollection;
+@property BOOL clipsToBounds;
+- (CGRect)convertRect:(CGRect)rect toView:(UIView *)view;
+@end
+@implementation UIView
+- (instancetype)init { if ((self=[super init])) { _layer=[CALayer layer]; _subviews=@[];
+ _traitCollection=[UITraitCollection new]; _traitCollection.userInterfaceStyle=UIUserInterfaceStyleLight; } return self; }
+- (CGRect)convertRect:(CGRect)rect toView:(UIView *)view { (void)view; return rect; }
+@end
+@interface UIWindow:UIView
+@property(strong) UIScreen *screen;
+@end
+@implementation UIWindow
+@end
+@interface GFTestMaterial:UIView
+@end
+@implementation GFTestMaterial
+@end
+@interface GFTestFilter:NSObject
+@property(copy) NSString *type;
+@property double inputRadius;
++ (instancetype)filterWithType:(NSString *)name;
+@end
+@implementation GFTestFilter
++ (instancetype)filterWithType:(NSString *)name { GFTestFilter *f=[self new]; f.type=name; return f; }
+@end
+// Real CALayer geometry/masks/animations, only private filter/config properties are doubled.
+@interface GFTestBackdropLayer:CALayer
+@property(copy) NSArray *testFilters;
+@property BOOL enabled;
+@property double scale;
+@property(copy) NSString *groupName;
+@property(copy) NSString *groupNamespace;
+@property BOOL layerUsesCoreImageFilters;
+@property BOOL windowServerAware;
+@end
+@implementation GFTestBackdropLayer
+- (NSArray *)filters { return _testFilters; }
+- (void)setFilters:(NSArray *)filters { _testFilters=[filters copy]; }
+@end
+static uint64_t gPacked[1024]={};
+static uint32_t gNextToken=0;
+static uint32_t GFRegister(const char *,int *token) { *token=(int)++gNextToken; return NOTIFY_STATUS_OK; }
+static uint32_t GFSet(int token,uint64_t value) { gPacked[token]=value; return NOTIFY_STATUS_OK; }
+static uint32_t GFGet(int token,uint64_t *value) { *value=token==1?GF_FOLDER_READY_IDENTITY_HOOKED:gPacked[token]; return NOTIFY_STATUS_OK; }
+static uint32_t GFCheck(int,int *changed) { *changed=1; return NOTIFY_STATUS_OK; }
+static uint32_t GFPost(const char *) { return NOTIFY_STATUS_OK; }
+static uint32_t GFCancel(int) { return NOTIFY_STATUS_OK; }
+#define notify_register_check GFRegister
+#define notify_set_state GFSet
+#define notify_get_state GFGet
+#define notify_check GFCheck
+#define notify_post GFPost
+#define notify_cancel GFCancel
+'''
+
+def fixture_source():
+    source=S.read_text()
+    # Mechanical host adaptation only: exclude UIKit imports, app constructor and
+    # lifecycle IMP installers. Core functions/classes below are copied verbatim.
+    core=source[source.index('static bool GFUsedSlots'):source.index('// Each class gets an owned method entry')]
+    core=core.replace('@"CABackdropLayer"','@"GFTestBackdropLayer"').replace('@"CAFilter"','@"GFTestFilter"').replace('@"MTMaterialView"','@"GFTestMaterial"')
+    return PREFIX+core+CASES
+
+CASES=r'''
+static unsigned assertions=0;
+#define CHECK(x) do { ++assertions; if (!(x)) { fprintf(stderr,"FAIL %d: %s\n",__LINE__,#x); exit(1); } } while(0)
+static NSString *Type(CALayer *layer) { return [(GFTestFilter *)layer.filters.firstObject type]; }
+int main(void) { @autoreleasepool {
+    GFPreferencesLoaded=YES; GFEnabledCache=YES;
+    // Consume readiness token before geometry producer registrations.
+    CHECK(GFReadyState()==GF_FOLDER_READY_IDENTITY_HOOKED);
+    GFInstallLayerHook(); GFInstallLayerHook();
+    UIWindow *window=[UIWindow new]; window.screen=[UIScreen new]; window.screen.scale=3;
+    UIView *owner=[UIView new]; owner.window=window;
+    GFTestMaterial *material=[GFTestMaterial new]; material.superview=owner;
+    material.bounds=CGRectMake(0,0,80,80); material.layer.cornerRadius=18;
+    owner.subviews=@[material];
+    GFTestBackdropLayer *layer=[GFTestBackdropLayer layer];
+    layer.bounds=material.bounds; layer.cornerRadius=18; layer.enabled=YES; layer.scale=0.25;
+    layer.groupName=@"system-group"; layer.groupNamespace=@"system-ns";
+    layer.layerUsesCoreImageFilters=YES; layer.windowServerAware=YES;
+    GFTestFilter *stock=[GFTestFilter filterWithType:@"stock"];
+    layer.filters=@[stock];
+    CALayer *mask=[CALayer layer]; mask.bounds=layer.bounds; layer.mask=mask;
+    layer.position=CGPointMake(40,40); layer.opacity=0.7;
+    CATransform3D transform=CATransform3DMakeScale(0.8,0.9,1); layer.transform=transform;
+    material.layer.sublayers=@[layer];
+    CAAnimationGroup *animation=[CAAnimationGroup animation]; animation.duration=10;
+    [layer addAnimation:animation forKey:@"native-transition"];
+    NSArray *keys=layer.animationKeys; CGPoint position=layer.position;
+    GFRefresh(owner);
+    GFFolderBinding *binding=objc_getAssociatedObject(owner,&GFBindingKey);
+    CHECK(binding.active); CHECK(binding.backdrop==layer); CHECK(owner.subviews.count==1);
+    CHECK([Type(layer) hasPrefix:@GF_FOLDER_FILTER_PREFIX]);
+    CHECK(layer.mask==mask); CHECK(CGPointEqualToPoint(layer.position,position));
+    CHECK(CATransform3DEqualToTransform(layer.transform,transform)); CHECK(fabs(layer.opacity-0.7)<0.001);
+    CHECK([layer.animationKeys isEqual:keys]); CHECK(layer.scale==1); CHECK(layer.enabled);
+    CHECK([layer.groupName containsString:@"slot"]);
+    NSString *name=binding.filterName; uint32_t slot=binding.slot;
+    GFTestFilter *updated=[GFTestFilter filterWithType:@"new-system-recipe"];
+    layer.filters=@[updated];
+    CHECK([Type(layer) isEqual:name]); CHECK(binding.originalFilters.firstObject==updated);
+    layer.enabled=NO; GFRefresh(owner); CHECK(layer.enabled);
+    owner.window=nil; GFRefresh(owner);
+    CHECK(objc_getAssociatedObject(owner,&GFBindingKey)==binding); CHECK(binding.slot==slot);
+    CHECK([Type(layer) isEqual:name]); owner.window=window; GFRefresh(owner);
+    CHECK(binding.backdrop==layer); CHECK([layer.animationKeys isEqual:keys]);
+    // A different, unassociated backdrop setter must remain untouched.
+    GFTestBackdropLayer *other=[GFTestBackdropLayer layer]; other.filters=@[stock];
+    CHECK(other.filters.firstObject==stock);
+    // Ambiguity cannot steal a layer or affect its existing owner.
+    CALayer *root=[CALayer layer]; GFTestBackdropLayer *extra=[GFTestBackdropLayer layer];
+    root.sublayers=@[other,extra]; UIView *ambiguous=[UIView new]; ambiguous.layer=root;
+    CHECK(GFNativeBackdrop(ambiguous)==nil);
+    // Only explicit disable restores the latest system recipe/configuration.
+    GFEnabledCache=NO; GFRefresh(owner);
+    CHECK(objc_getAssociatedObject(owner,&GFBindingKey)==nil);
+    CHECK(layer.filters.firstObject==updated); CHECK(layer.scale==0.25);
+    CHECK([layer.groupName isEqual:@"system-group"]); CHECK([layer.groupNamespace isEqual:@"system-ns"]);
+    CHECK(layer.mask==mask); CHECK(CATransform3DEqualToTransform(layer.transform,transform));
+    CHECK([layer.animationKeys isEqual:keys]); CHECK(other.filters.firstObject==stock);
+    puts("DIRECT_NATIVE_LAYER_REPLACEMENT_OK"); printf("assertions=%u\n",assertions);
+} return 0; }
+'''
+
+class Frontend(unittest.TestCase):
+    def test_direct_layer_contract(self):
+        source=S.read_text()
+        for forbidden in ('GFFolderBackdropView','insertSubview','removeFromSuperview','removeAllAnimations',
+                          'addAnimation:', 'material.hidden =','GF_FOLDER_HEALTH_SLOT_PREFIX'):
+            self.assertNotIn(forbidden,source)
+        self.assertIn('GFNativeBackdrop(material)',source)
+        self.assertIn('binding.backdrop=layer',source)
+        self.assertIn('binding.originalFilters = filters',source)
+        self.assertIn('if (tail>=64)',source)
+        self.assertIn('if (depth>=6',source)
+    def test_native_core_on_macos(self):
+        if sys.platform!='darwin':
+            self.skipTest('macOS Foundation/QuartzCore execution unavailable on Linux')
+        with tempfile.TemporaryDirectory(prefix='gf-direct-native-') as directory:
+            source=Path(directory)/'fixture.mm'; exe=Path(directory)/'fixture'
+            source.write_text(fixture_source())
+            compile=subprocess.run(['xcrun','--sdk','macosx','clang++','-std=c++17','-fobjc-arc','-fblocks',
+                '-Isrc',str(source),'-framework','Foundation','-framework','QuartzCore','-o',str(exe)],
+                cwd=P,capture_output=True,text=True,timeout=120)
+            self.assertEqual(compile.returncode,0,compile.stdout+compile.stderr)
+            result=subprocess.run([str(exe)],capture_output=True,text=True,timeout=30)
+            self.assertEqual(result.returncode,0,result.stdout+result.stderr)
+            self.assertIn('DIRECT_NATIVE_LAYER_REPLACEMENT_OK',result.stdout)
+            print(result.stdout,flush=True)
+if __name__=='__main__':
+    parser=argparse.ArgumentParser();parser.add_argument('--emit-fixture',type=Path)
+    args,remaining=parser.parse_known_args()
+    if args.emit_fixture:
+        args.emit_fixture.write_text(fixture_source());print('Emitted '+str(args.emit_fixture))
+    else:unittest.main(argv=[sys.argv[0],*remaining],verbosity=2)

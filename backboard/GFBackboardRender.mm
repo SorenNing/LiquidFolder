@@ -94,6 +94,36 @@ static void RunStockPass(const RenderCall &a) {
     }
 }
 
+static void GFRenderDiagnostic(unsigned reason, uint32_t slot) {
+    // Each reason is recorded once per process, off the render thread. No
+    // permanently-off state, no retry timer and no front-end material rollback.
+    static os_unfair_lock lock = OS_UNFAIR_LOCK_INIT;
+    static uint64_t recorded = 0;
+    if (reason >= 8) return;
+    os_unfair_lock_lock(&lock);
+    uint64_t bit = 1ULL << reason;
+    bool first = !(recorded & bit);
+    recorded |= bit;
+    os_unfair_lock_unlock(&lock);
+    if (!first) return;
+    static dispatch_queue_t queue;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ queue = dispatch_queue_create("com.ning.glassfolder.diagnostic", DISPATCH_QUEUE_SERIAL); });
+    dispatch_async(queue, ^{
+        static NSMutableArray *events;
+        if (!events) events = [NSMutableArray array];
+        const char *names[] = {"source-or-command-unavailable", "destination-surface-unavailable",
+            "texture-compatibility", "command-after-stop-unavailable", "encode-unavailable",
+            "shared-command-error", "encoded-success", "reserved"};
+        [events addObject:@{@"reason": @(names[reason]), @"slot": @(slot),
+                            @"time": @([NSDate date].timeIntervalSince1970)}];
+        NSDictionary *report = @{@"version": @"0.1.1", @"policy": @"skip-frame-retain-replacement",
+                                  @"events": events};
+        NSData *data = [NSJSONSerialization dataWithJSONObject:report options:0 error:nil];
+        [data writeToFile:@GF_FOLDER_RENDER_DIAGNOSTIC_PATH options:NSDataWritingAtomic error:nil];
+    });
+}
+
 static void ExecuteRender(const RenderCall &a) {
     if (!gConfigured) {
         RunStockPass(a);
@@ -106,18 +136,22 @@ static void ExecuteRender(const RenderCall &a) {
         return;
     }
 
-    id<MTLCommandBuffer> initialCommand = ReadObjCField(a.context, layout.commandBufferOffset);
-    id<MTLTexture> source = ReadObjCField(a.surface, layout.sourceTextureOffset);
-    if (!initialCommand || !source) {
-        RunStockPass(a);
-        GFBackboardDisableAfterRenderFailure();
-        return;
-    }
-
     uint32_t atom = a.filter ? ReadField<uint32_t>(a.filter, layout.filterAtomOffset) : 0;
     GFBackboardRoute route{};
     if (!gBindings.lookupRoute || !gBindings.lookupRoute(atom, &route)) {
         RunStockPass(a);
+        return;
+    }
+    // A removed layer may still have an in-flight render request. Check its
+    // geometry before touching surfaces; retirement is never a backend fault.
+    GFFolderGeometryState geometry = ReadFolderGeometry(route.slot);
+    if (!geometry.valid) { RunStockPass(a); return; }
+
+    id<MTLCommandBuffer> initialCommand = ReadObjCField(a.context, layout.commandBufferOffset);
+    id<MTLTexture> source = ReadObjCField(a.surface, layout.sourceTextureOffset);
+    if (!initialCommand || !source) {
+        RunStockPass(a);
+        GFRenderDiagnostic(0, route.slot);
         return;
     }
 
@@ -125,7 +159,7 @@ static void ExecuteRender(const RenderCall &a) {
     RunStockPass(a);
 
     void *destSurface = ReadField<void *>(a.context, layout.contextDestinationOffset);
-    if ((uintptr_t)destSurface < 0x10000u) { GFBackboardDisableAfterRenderFailure(); return; }
+    if ((uintptr_t)destSurface < 0x10000u) { GFRenderDiagnostic(1, route.slot); return; }
     id<MTLTexture> destination = ReadObjCField(destSurface, layout.destinationTextureOffset);
     id<MTLCommandBuffer> command = ReadObjCField(a.context, layout.commandBufferOffset);
     id<MTLDevice> device = source.device;
@@ -133,21 +167,25 @@ static void ExecuteRender(const RenderCall &a) {
         !DimensionMatches(source.width, destination.width) ||
         !DimensionMatches(source.height, destination.height) ||
         !(destination.usage & MTLTextureUsageRenderTarget) || !gBindings.stopEncoders) {
-        GFBackboardDisableAfterRenderFailure(); return;
+        GFRenderDiagnostic(2, route.slot); return;
     }
 
     gBindings.stopEncoders(a.context);
     command = ReadObjCField(a.context, layout.commandBufferOffset);
-    if (!command) { GFBackboardDisableAfterRenderFailure(); return; }
+    if (!command) { GFRenderDiagnostic(3, route.slot); return; }
 
-    GFFolderGeometryState geometry = ReadFolderGeometry(route.slot);
-    if (!geometry.valid) return; // retired route, not a renderer fault
     if (!GFTheseusRenderToDestination(device, nil, command, source, destination, &geometry, route.isDark)) {
-        GFBackboardDisableAfterRenderFailure(); return;
+        GFRenderDiagnostic(4, route.slot); return;
     }
-    [command addCompletedHandler:^(id<MTLCommandBuffer> completed) {
-        if (completed.status == MTLCommandBufferStatusError) GFBackboardDisableAfterRenderFailure();
-    }];
+    // This buffer belongs to QuartzCore and may contain other plugins' work.
+    // A delayed error must not disable our filter or any other live folder.
+    if (command.status == MTLCommandBufferStatusNotEnqueued ||
+        command.status == MTLCommandBufferStatusEnqueued) {
+        uint32_t slot = route.slot;
+        [command addCompletedHandler:^(id<MTLCommandBuffer> completed) {
+            GFRenderDiagnostic(completed.status == MTLCommandBufferStatusError ? 5 : 6, slot);
+        }];
+    }
 }
 
 } // namespace

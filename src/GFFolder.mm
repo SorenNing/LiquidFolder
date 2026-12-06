@@ -14,7 +14,7 @@ static bool GFUsedSlots[GF_FOLDER_MAX_SLOTS] = {};
 
 // No private SpringBoard selectors are invoked. Private CAFilter/CABackdropLayer
 // ABI and keys are taken verbatim from the pinned 0.1.25 source.
-static char GFBindingKey;
+static char GFBindingKey, GFLifecycleKey, GFMaterialBindingKey, GFLayerBindingKey;
 @class GFFolderBinding;
 static void GFRefresh(UIView *view);
 static void GFRestore(GFFolderBinding *binding);
@@ -23,47 +23,11 @@ static uint64_t GFReadyState(void);
 static BOOL GFEnabled(void);
 static NSHashTable<UIView *> *GFSeen(void);
 
-@interface GFFolderBackdropView : UIView
-@property(nonatomic,copy) NSString *filterName;
-- (BOOL)attach:(NSString *)name probe:(BOOL)probe;
-@end
-@implementation GFFolderBackdropView
-+ (Class)layerClass { return NSClassFromString(@"CABackdropLayer") ?: CALayer.class; }
-- (instancetype)initWithFrame:(CGRect)frame {
-    if ((self = [super initWithFrame:frame])) {
-        self.userInteractionEnabled = NO;
-        self.isAccessibilityElement = NO;
-        self.opaque = NO;
-        self.backgroundColor = UIColor.clearColor;
-        self.accessibilityIdentifier = @"GFFolderGlass";
-    }
-    return self;
-}
-- (BOOL)attach:(NSString *)name probe:(BOOL)probe {
-    Class backdrop = NSClassFromString(@"CABackdropLayer");
-    if (!backdrop || ![self.layer isKindOfClass:backdrop]) return NO;
-    if ([_filterName isEqualToString:name] && self.layer.filters.count == 1) return YES;
-    @try {
-        [self.layer setValue:@NO forKey:@"layerUsesCoreImageFilters"];
-        [self.layer setValue:@NO forKey:@"windowServerAware"];
-        // Unique grouping prevents backdrop coalescing across folder instances.
-        [self.layer setValue:[NSString stringWithFormat:@"com.ning.glassfolder.p%d.%@",getpid(),name] forKey:@"groupName"];
-        [self.layer setValue:@"com.ning.glassfolder.glass" forKey:@"groupNamespace"];
-        [self.layer setValue:@NO forKey:@"ignoresScreenClip"];
-        [self.layer setValue:@1 forKey:@"scale"];
-        [self.layer setValue:@YES forKey:@"enabled"];
-        Class filterClass = NSClassFromString(@"CAFilter");
-        SEL selector = NSSelectorFromString(@"filterWithType:");
-        if (![filterClass respondsToSelector:selector]) return NO;
-        id filter = ((id(*)(id,SEL,id))objc_msgSend)(filterClass,selector,name);
-        if (!filter) return NO;
-        if (probe) [filter setValue:@0.01 forKey:@"inputRadius"];
-        self.layer.filters = @[filter];
-        self.filterName = name;
-        return YES;
-    } @catch (__unused NSException *exception) { return NO; }
-}
-@end
+// Only the uniquely identified native layer is edited. UIKit retains ownership
+// of its geometry, mask, corner treatment, opacity, animations and hit testing.
+static BOOL GFApply(GFFolderBinding *binding,NSString *name,BOOL probe);
+static void GFInstallLayerHook(void);
+static BOOL GFNativeUpdating(UIView *owner);
 
 @interface GFFolderBinding : NSObject
 @property(nonatomic) uint32_t slot;
@@ -71,19 +35,59 @@ static NSHashTable<UIView *> *GFSeen(void);
 @property(nonatomic) uint64_t packed;
 @property(nonatomic) BOOL variant;
 @property(nonatomic) BOOL active;
-@property(nonatomic) BOOL originalHidden;
 @property(nonatomic,weak) UIView *owner;
 @property(nonatomic,weak) UIView *material;
-@property(nonatomic,strong) GFFolderBackdropView *glass;
+@property(nonatomic,weak) CALayer *backdrop;
+@property(nonatomic,copy) NSString *filterName;
+@property(nonatomic,copy) NSArray *originalFilters;
+@property(nonatomic,strong) id originalScale;
+@property(nonatomic,strong) id originalEnabled;
+@property(nonatomic,copy) NSDictionary<NSString *,id> *originalConfiguration;
+@property(nonatomic) BOOL probe;
+@property(nonatomic) BOOL applying;
 @end
+@interface GFWeakBinding : NSObject
+@property(nonatomic,weak) GFFolderBinding *binding;
+@end
+@implementation GFWeakBinding
+@end
+static GFFolderBinding *GFAssociatedBinding(id object,const void *key) {
+    return ((GFWeakBinding *)objc_getAssociatedObject(object,key)).binding;
+}
+static void GFSetWeakBinding(id object,const void *key,GFFolderBinding *binding) {
+    if (!object) return;
+    GFWeakBinding *box = binding ? [GFWeakBinding new] : nil;
+    box.binding = binding;
+    objc_setAssociatedObject(object,key,box,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+static NSArray<NSString *> *GFConfigurationKeys(void) {
+    return @[@"scale",@"enabled",@"groupName",@"groupNamespace",
+             @"layerUsesCoreImageFilters",@"windowServerAware"];
+}
+static NSDictionary *GFCopyConfiguration(CALayer *layer) {
+    NSMutableDictionary *out = [NSMutableDictionary dictionary];
+    for (NSString *key in GFConfigurationKeys()) {
+        @try { out[key] = [layer valueForKey:key] ?: NSNull.null; }
+        @catch (__unused NSException *exception) {}
+    }
+    return out;
+}
+static void GFRestoreConfiguration(CALayer *layer, NSDictionary *configuration) {
+    for (NSString *key in configuration) {
+        @try { id value=configuration[key]; [layer setValue:value==NSNull.null?nil:value forKey:key]; }
+        @catch (__unused NSException *exception) {}
+    }
+}
 @implementation GFFolderBinding
 - (void)dealloc {
     int token = _token; uint32_t slot = _slot;
-    GFFolderBackdropView *glass = _glass;
-    UIView *material = _material;
-    BOOL restore = _active, hidden = _originalHidden;
+    CALayer *layer = _backdrop;
+    NSArray *filters = _originalFilters;
+    NSDictionary *configuration = _originalConfiguration;
+    BOOL restore = _active;
     void (^cleanup)(void) = ^{
         [CATransaction begin];
+        [CATransaction setDisableActions:YES];
         [CATransaction setCompletionBlock:^{
             dispatch_async(dispatch_get_main_queue(),^{
                 GFFolderReleaseSlot(GFUsedSlots, GF_FOLDER_MAX_SLOTS, slot);
@@ -95,15 +99,153 @@ static NSHashTable<UIView *> *GFSeen(void);
             snprintf(name,sizeof(name),GF_FOLDER_STATE_SLOT_PREFIX "%u",slot);
             notify_post(name); notify_cancel(token);
         }
-        if (restore && material) material.hidden = hidden;
-        glass.layer.filters = nil;
-        [glass removeFromSuperview];
+        // Do not undo a newer owner's replacement if destruction was deferred.
+        if (restore && layer && !GFAssociatedBinding(layer,&GFLayerBindingKey)) {
+            @try {
+                layer.filters = filters;
+                GFRestoreConfiguration(layer,configuration);
+            } @catch (__unused NSException *exception) {}
+        }
         [CATransaction commit];
     };
     if ([NSThread isMainThread]) cleanup();
     else dispatch_async(dispatch_get_main_queue(),cleanup);
 }
 @end
+static BOOL GFApply(GFFolderBinding *binding,NSString *name,BOOL probe) {
+    CALayer *layer = binding.backdrop;
+    if (!layer || binding.applying || !name) return NO;
+    binding.applying = YES;
+    BOOL success = NO;
+    [CATransaction begin]; [CATransaction setDisableActions:YES];
+    @try {
+        // The cache is not proof: UIKit can replace the filter or disable it.
+        [layer setValue:@YES forKey:@"enabled"];
+        [layer setValue:@1 forKey:@"scale"];
+        [layer setValue:@NO forKey:@"layerUsesCoreImageFilters"];
+        [layer setValue:@NO forKey:@"windowServerAware"];
+        [layer setValue:[NSString stringWithFormat:@"com.ning.glassfolder.p%d.slot%u",getpid(),binding.slot] forKey:@"groupName"];
+        [layer setValue:@"com.ning.glassfolder.glass" forKey:@"groupNamespace"];
+        NSArray *filters = layer.filters;
+        id current = filters.count == 1 ? filters.firstObject : nil;
+        SEL type = NSSelectorFromString(@"type");
+        BOOL matches = binding.probe==probe && [current respondsToSelector:type] &&
+            [((id(*)(id,SEL))objc_msgSend)(current,type) isEqualToString:name];
+        if (!matches) {
+            Class cls = NSClassFromString(@"CAFilter");
+            SEL selector = NSSelectorFromString(@"filterWithType:");
+            id filter = [cls respondsToSelector:selector] ?
+                ((id(*)(id,SEL,id))objc_msgSend)(cls,selector,name) : nil;
+            if (filter) {
+                if (probe) [filter setValue:@0.01 forKey:@"inputRadius"];
+                layer.filters = @[filter]; matches = YES;
+            }
+        }
+        if (matches) { binding.filterName = name; binding.probe = probe; binding.active = YES; success = YES; }
+    } @catch (__unused NSException *exception) {}
+    @finally { [CATransaction commit]; binding.applying = NO; }
+    return success;
+}
+// Never swizzle CALayer's inherited setter. Add an owned CABackdropLayer entry.
+static IMP GFOriginalFilters;
+static BOOL GFHasOwnFilters(NSArray *filters) {
+    if (filters.count != 1) return NO;
+    @try {
+        id type=[filters.firstObject valueForKey:@"type"];
+        return [type isKindOfClass:NSString.class] && [type hasPrefix:@GF_FOLDER_FILTER_PREFIX];
+    } @catch (__unused NSException *exception) { return NO; }
+}
+static void GFSetFilters(CALayer *layer,SEL command,NSArray *filters) {
+    ((void(*)(id,SEL,id))GFOriginalFilters)(layer,command,filters);
+    GFFolderBinding *binding = GFAssociatedBinding(layer,&GFLayerBindingKey);
+    if (!binding.active || binding.applying || binding.backdrop != layer) return;
+    if (!GFHasOwnFilters(filters)) binding.originalFilters = filters;
+    if (GFNativeUpdating(binding.owner)) return;
+    // Stay on this native layer even during a hidden/transition transaction.
+    if (NSThread.isMainThread) GFApply(binding,binding.filterName,binding.probe);
+    else {
+        __weak GFFolderBinding *weakBinding=binding;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            GFFolderBinding *live=weakBinding;
+            if (live.active && GFAssociatedBinding(live.backdrop,&GFLayerBindingKey)==live)
+                GFApply(live,live.filterName,live.probe);
+        });
+    }
+}
+static void GFInstallLayerHook(void) {
+    static BOOL installed = NO;
+    if (installed) return;
+    Class cls = NSClassFromString(@"CABackdropLayer");
+    SEL selector = @selector(setFilters:);
+    Method method = class_getInstanceMethod(cls,selector);
+    if (!cls || cls == CALayer.class || !method || method_getNumberOfArguments(method) != 3) return;
+    char type[32]; method_getReturnType(method,type,sizeof(type));
+    if (strcmp(type,"v")) return;
+    method_getArgumentType(method,2,type,sizeof(type)); if (type[0] != '@') return;
+    class_addMethod(cls,selector,method_getImplementation(method),method_getTypeEncoding(method));
+    unsigned count = 0; Method *owned = class_copyMethodList(cls,&count); Method local = NULL;
+    for (unsigned i=0;i<count;++i) if (method_getName(owned[i]) == selector) local = owned[i];
+    free(owned);
+    if (!local) return;
+    GFOriginalFilters = method_setImplementation(local,(IMP)GFSetFilters); installed = YES;
+}
+
+// Separate from render ownership: transient absence retains the native layer
+// replacement and only queues bounded work until a real lifecycle event arrives.
+@interface GFFolderLifecycle : NSObject
+@property(nonatomic,weak) UIView *owner;
+@property(nonatomic) NSUInteger generation;
+@property(nonatomic) NSUInteger attempts;
+@property(nonatomic) CFTimeInterval deadline;
+@property(nonatomic) BOOL pending;
+@property(nonatomic) BOOL scheduled;
+@property(nonatomic) BOOL refreshing;
+@property(nonatomic) NSUInteger nativeDepth;
+@end
+@implementation GFFolderLifecycle
+@end
+static GFFolderLifecycle *GFLifecycle(UIView *view) {
+    GFFolderLifecycle *state = objc_getAssociatedObject(view,&GFLifecycleKey);
+    if (!state) {
+        state = [GFFolderLifecycle new]; state.owner = view;
+        objc_setAssociatedObject(view,&GFLifecycleKey,state,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    return state;
+}
+static BOOL GFNativeUpdating(UIView *owner) {
+    return owner && ((GFFolderLifecycle *)objc_getAssociatedObject(owner,&GFLifecycleKey)).nativeDepth>0;
+}
+static void GFCancelRetry(GFFolderLifecycle *state) {
+    ++state.generation; state.pending = NO; state.scheduled = NO;
+    state.attempts = 0; state.deadline = 0;
+}
+static void GFQueueRetry(GFFolderLifecycle *state) {
+    if (state.scheduled || !state.pending || state.attempts >= 16 ||
+        CACurrentMediaTime() >= state.deadline) return;
+    state.scheduled = YES;
+    NSUInteger generation = state.generation;
+    __weak GFFolderLifecycle *weakState = state;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,125 * NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+        GFFolderLifecycle *live = weakState;
+        UIView *owner = live.owner;
+        if (!owner || !live.pending || live.generation != generation ||
+            objc_getAssociatedObject(owner,&GFLifecycleKey) != live) return;
+        live.scheduled = NO;
+        if (live.attempts >= 16 || CACurrentMediaTime() > live.deadline) return;
+        ++live.attempts;
+        GFRefresh(owner);
+    });
+}
+static void GFDefer(UIView *view,GFFolderBinding *binding) {
+    GFFolderLifecycle *state = GFLifecycle(view);
+    (void)binding; // transient absence never relinquishes an existing native-layer replacement.
+    if (!view.window) return;
+    if (!state.pending) {
+        state.pending = YES; state.attempts = 0;
+        state.deadline = CACurrentMediaTime() + 2.0;
+    }
+    GFQueueRetry(state);
+}
 
 static NSHashTable<UIView *> *GFSeen(void) {
     static NSHashTable *seen;
@@ -133,12 +275,6 @@ static uint64_t GFReadyState(void) {
     cached = notify_get_state(token,&state) == NOTIFY_STATUS_OK;
     previous = cached ? state : 0;
     return previous;
-}
-static BOOL GFVisible(UIView *view) {
-    if (!view.window) return NO;
-    for (UIView *p = view; p; p = p.superview) if (p.hidden || p.alpha <= 0.001) return NO;
-    CGRect r = [view convertRect:view.bounds toView:view.window];
-    return CGRectIntersectsRect(r, view.window.bounds);
 }
 static UIView *GFMaterial(UIView *view) {
     Class material = NSClassFromString(@"MTMaterialView");
@@ -170,111 +306,118 @@ static CGFloat GFNativeRadius(UIView *target, UIView *material) {
     }
     return MIN(radius, MIN(material.bounds.size.width,material.bounds.size.height)*0.5);
 }
+static CALayer *GFNativeBackdrop(UIView *material) {
+    Class backdrop=NSClassFromString(@"CABackdropLayer");
+    if (!material || !backdrop) return nil;
+    CALayer *__unsafe_unretained queue[64]; unsigned depths[64];
+    unsigned head=0,tail=1; queue[0]=material.layer; depths[0]=0;
+    CALayer *found=nil;
+    while (head<tail) {
+        CALayer *layer=queue[head]; unsigned depth=depths[head++];
+        if ([layer isKindOfClass:backdrop]) {
+            if (found) return nil;
+            found=layer; continue; // never search inside a renderable backdrop
+        }
+        NSArray<CALayer *> *children=layer.sublayers;
+        if (depth>=6 && children.count) return nil;
+        for (CALayer *child in children) {
+            if (tail>=64) return nil;
+            queue[tail]=child; depths[tail++]=depth+1;
+        }
+    }
+    return found;
+}
 static void GFRestore(GFFolderBinding *binding) {
     if (!binding) return;
-    if (binding.active && binding.material) binding.material.hidden = binding.originalHidden;
-    binding.active = NO;
-    [binding.glass removeFromSuperview];
-    binding.glass.layer.filters = nil;
-    binding.glass.filterName = nil;
-    if (binding.packed && binding.token >= 0) {
+    CALayer *layer=binding.backdrop;
+    BOOL owns=GFAssociatedBinding(layer,&GFLayerBindingKey)==binding;
+    binding.applying=YES;
+    if (owns) {
+        GFSetWeakBinding(layer,&GFLayerBindingKey,nil);
+        if (binding.active) {
+            [CATransaction begin]; [CATransaction setDisableActions:YES];
+            @try { layer.filters=binding.originalFilters; GFRestoreConfiguration(layer,binding.originalConfiguration); }
+            @catch (__unused NSException *exception) {}
+            [CATransaction commit];
+        }
+    }
+    if (GFAssociatedBinding(binding.material,&GFMaterialBindingKey)==binding)
+        GFSetWeakBinding(binding.material,&GFMaterialBindingKey,nil);
+    binding.active=NO; binding.applying=NO;
+    if (binding.packed && binding.token>=0) {
         notify_set_state(binding.token,0);
-        char name[128];
-        snprintf(name,sizeof(name),GF_FOLDER_STATE_SLOT_PREFIX "%u",binding.slot);
+        char name[128]; snprintf(name,sizeof(name),GF_FOLDER_STATE_SLOT_PREFIX "%u",binding.slot);
         notify_post(name);
     }
-    binding.packed = 0;
-    UIView *owner = binding.owner;
-    if (owner && objc_getAssociatedObject(owner,&GFBindingKey) == binding)
+    binding.packed=0;
+    UIView *owner=binding.owner;
+    if (owner && objc_getAssociatedObject(owner,&GFBindingKey)==binding)
         objc_setAssociatedObject(owner,&GFBindingKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
+static void GFRefreshBody(UIView *view);
 static void GFRefresh(UIView *view) {
-    if (![NSThread isMainThread]) return;
+    if (![NSThread isMainThread] || !view) return;
+    GFFolderLifecycle *state = GFLifecycle(view);
+    if (state.refreshing || state.nativeDepth) return;
+    state.refreshing = YES;
+    @try { GFRefreshBody(view); }
+    @finally { state.refreshing = NO; }
+}
+static void GFRefreshBody(UIView *view) {
     [GFSeen() addObject:view];
-    GFFolderBinding *binding = objc_getAssociatedObject(view,&GFBindingKey);
-    uint64_t ready = GFReadyState();
-    if (!GFEnabled() || (ready != GF_FOLDER_READY_IDENTITY_HOOKED &&
-        ready != GF_FOLDER_READY_PROBE_FALLBACK) || !GFVisible(view)) { GFRestore(binding); return; }
-    UIView *material = GFMaterial(view);
-    if (!material || CGRectIsEmpty(material.bounds) || material.layer.mask ||
-        !CATransform3DIsAffine(material.layer.transform) || material.layer.speed != 1 ||
-        material.layer.timeOffset != 0 || material.layer.beginTime != 0) { GFRestore(binding); return; }
-    for (NSString *key in material.layer.animationKeys) {
-        CAAnimation *animation = [material.layer animationForKey:key];
-        // Both siblings share a time base. An unanchored beginTime would restart
-        // when reattached, so retain stock until a later lifecycle refresh.
-        if (![animation isKindOfClass:CAPropertyAnimation.class] || animation.beginTime <= 0) {
-            GFRestore(binding); return;
-        }
-        NSString *path = ((CAPropertyAnimation *)animation).keyPath;
-        NSSet *allowed = [NSSet setWithObjects:@"bounds",@"position",@"transform",@"cornerRadius",@"opacity",nil];
-        if (![allowed containsObject:path]) { GFRestore(binding); return; }
+    GFFolderBinding *binding=objc_getAssociatedObject(view,&GFBindingKey);
+    if (!GFEnabled()) { GFCancelRetry(GFLifecycle(view)); GFRestore(binding); return; }
+    uint64_t ready=GFReadyState();
+    // Readiness is only an admission check. A temporary notify read failure
+    // cannot undo a replacement which was already successfully installed.
+    if (ready!=GF_FOLDER_READY_IDENTITY_HOOKED && ready!=GF_FOLDER_READY_PROBE_FALLBACK) {
+        if (!binding.active) GFDefer(view,binding);
+        return;
     }
-    CGFloat radius = GFNativeRadius(view,material);
-    // No guessed private radius getter or rectangle-shaped replacement: fail closed.
-    if (!isfinite(radius) || radius <= 0) { GFRestore(binding); return; }
-    if (binding && binding.material != material) { GFRestore(binding); binding = nil; }
+    if (!view.window) {
+        if (binding.active) GFApply(binding,binding.filterName,binding.probe);
+        return; // keep the same native layer throughout window transitions
+    }
+    UIView *material=GFMaterial(view);
+    if (!material || CGRectIsEmpty(material.bounds)) { GFDefer(view,binding); return; }
+    CALayer *layer=GFNativeBackdrop(material);
+    if (!layer || CGRectIsEmpty(layer.bounds)) { GFDefer(view,binding); return; }
+    if (binding && (binding.material!=material || binding.backdrop!=layer)) {
+        GFRestore(binding); binding=nil;
+    }
+    CGFloat radius=layer.cornerRadius;
+    if (radius<=0) radius=GFNativeRadius(view,material);
+    // The original native mask remains in place; zero is valid for a square
+    // source and must not force a guessed radius or detach an existing binding.
+    if (!isfinite(radius) || radius<0) { GFDefer(view,binding); return; }
+    CGFloat width=layer.bounds.size.width,height=layer.bounds.size.height;
+    radius=MIN(radius,MIN(width,height)*0.5);
     if (!binding) {
-        int slot = GFFolderAcquireSlot(GFUsedSlots, GF_FOLDER_MAX_SLOTS);
-        if (slot < 0) return; // concurrent capacity only, not process-lifetime quota
-        binding = [GFFolderBinding new];
-        binding.slot = (uint32_t)slot;
-        binding.token = -1;
-        char name[128];
-        snprintf(name,sizeof(name),GF_FOLDER_STATE_SLOT_PREFIX "%u",binding.slot);
-        int token = -1;
-        if (notify_register_check(name,&token) != NOTIFY_STATUS_OK) return;
-        binding.token = token;
-        binding.glass = [[GFFolderBackdropView alloc] initWithFrame:CGRectZero];
-        binding.owner = view;
+        int slot=GFFolderAcquireSlot(GFUsedSlots,GF_FOLDER_MAX_SLOTS);
+        if (slot<0) return;
+        binding=[GFFolderBinding new]; binding.slot=(uint32_t)slot; binding.token=-1;
+        char name[128]; snprintf(name,sizeof(name),GF_FOLDER_STATE_SLOT_PREFIX "%u",binding.slot);
+        int token=-1;
+        if (notify_register_check(name,&token)!=NOTIFY_STATUS_OK) return;
+        binding.token=token; binding.owner=view; binding.material=material; binding.backdrop=layer;
+        binding.originalFilters=layer.filters; binding.originalConfiguration=GFCopyConfiguration(layer);
         objc_setAssociatedObject(view,&GFBindingKey,binding,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        [GFSeen() addObject:view];
+        GFSetWeakBinding(material,&GFMaterialBindingKey,binding);
+        GFSetWeakBinding(layer,&GFLayerBindingKey,binding);
     }
-    if (!binding.active) { binding.material = material; binding.originalHidden = material.hidden; }
-    if (binding.originalHidden) { GFRestore(binding); return; }
-    BOOL dark = view.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
-    uint64_t packed = GFFolderPackGeometryState(material.bounds.size.width,material.bounds.size.height,
-                                                radius,view.window.screen.scale,dark,false);
-    if (!packed) { GFRestore(binding); return; }
-    if (packed != binding.packed) {
-        if (notify_set_state(binding.token,packed) != NOTIFY_STATUS_OK) { GFRestore(binding); return; }
-        binding.packed = packed;
-        char slotName[128];
-        snprintf(slotName,sizeof(slotName),GF_FOLDER_STATE_SLOT_PREFIX "%u",binding.slot);
-        notify_post(slotName);
-        binding.variant = !binding.variant;
+    BOOL dark=view.traitCollection.userInterfaceStyle==UIUserInterfaceStyleDark;
+    uint64_t packed=GFFolderPackGeometryState(width,height,radius,view.window.screen.scale,dark,false);
+    if (!packed) { GFDefer(view,binding); return; }
+    if (packed!=binding.packed) {
+        if (notify_set_state(binding.token,packed)!=NOTIFY_STATUS_OK) { GFDefer(view,binding); return; }
+        binding.packed=packed; binding.variant=!binding.variant;
+        char name[128]; snprintf(name,sizeof(name),GF_FOLDER_STATE_SLOT_PREFIX "%u",binding.slot);
+        notify_post(name);
     }
-    NSString *filter = [NSString stringWithFormat:@GF_FOLDER_FILTER_PREFIX "%u.%s.v%u",
-                        binding.slot,dark ? "dark" : "light",binding.variant ? 1 : 0];
-    GFFolderBackdropView *glass = binding.glass;
-    [CATransaction begin];
-    [CATransaction setDisableActions:YES];
-    glass.bounds = material.bounds;
-    glass.center = material.center;
-    glass.transform = material.transform;
-    glass.alpha = material.alpha;
-    glass.layer.cornerRadius = radius;
-    glass.layer.cornerCurve = material.layer.cornerCurve;
-    glass.clipsToBounds = YES;
-    if (![glass attach:filter probe:ready == GF_FOLDER_READY_PROBE_FALLBACK]) {
-        [CATransaction commit]; GFRestore(binding); return;
-    }
-    NSUInteger index = [view.subviews indexOfObjectIdenticalTo:material];
-    if (glass.superview != view || [view.subviews indexOfObjectIdenticalTo:glass]+1 != index)
-        [view insertSubview:glass belowSubview:material];
-    // Preserve standard geometry AND opacity animations, including timing.
-    // Drop stale keys; refresh copies because UIKit may reuse an animation key.
-    [glass.layer removeAllAnimations];
-    for (NSString *key in material.layer.animationKeys) {
-        CAAnimation *anim = [[material.layer animationForKey:key] copy];
-        if (!anim) continue;
-        // A visual mirror must never call the system transition's delegate.
-        anim.delegate = nil;
-        [glass.layer addAnimation:anim forKey:key];
-    }
-    binding.active = YES;
-    material.hidden = YES;
-    [CATransaction commit];
+    NSString *name=[NSString stringWithFormat:@GF_FOLDER_FILTER_PREFIX "%u.%s.v%u",binding.slot,
+                    dark?"dark":"light",binding.variant?1:0];
+    if (GFApply(binding,name,ready==GF_FOLDER_READY_PROBE_FALLBACK)) GFCancelRetry(GFLifecycle(view));
+    else GFDefer(view,binding);
 }
 static void GFTickAll(void) {
     for (UIView *view in GFSeen().allObjects) GFRefresh(view);
@@ -289,13 +432,27 @@ typedef struct {
     IMP traits;
     BOOL installed;
 } GFHooks;
-static GFHooks GFSmall, GFLarge;
-static void GFSmallLayout(UIView *s,SEL c) { ((void(*)(id,SEL))GFSmall.layout)(s,c); GFRefresh(s); }
-static void GFLargeLayout(UIView *s,SEL c) { ((void(*)(id,SEL))GFLarge.layout)(s,c); GFRefresh(s); }
-static void GFSmallWindow(UIView *s,SEL c) { ((void(*)(id,SEL))GFSmall.window)(s,c); GFRefresh(s); }
-static void GFLargeWindow(UIView *s,SEL c) { ((void(*)(id,SEL))GFLarge.window)(s,c); GFRefresh(s); }
-static void GFSmallTraits(UIView *s,SEL c,UITraitCollection *p) { ((void(*)(id,SEL,id))GFSmall.traits)(s,c,p); GFRefresh(s); }
-static void GFLargeTraits(UIView *s,SEL c,UITraitCollection *p) { ((void(*)(id,SEL,id))GFLarge.traits)(s,c,p); GFRefresh(s); }
+static GFHooks GFSmall, GFLarge, GFMaterialHooks;
+static void GFNativeCallback(UIView *s,SEL c,IMP original,UITraitCollection *previous,BOOL trait,BOOL material) {
+    GFFolderBinding *binding=material?GFAssociatedBinding(s,&GFMaterialBindingKey):nil;
+    UIView *owner=material?binding.owner:s;
+    GFFolderLifecycle *state=owner?GFLifecycle(owner):nil;
+    if (state) ++state.nativeDepth;
+    @try {
+        if (trait) ((void(*)(id,SEL,id))original)(s,c,previous);
+        else ((void(*)(id,SEL))original)(s,c);
+    } @finally { if (state) --state.nativeDepth; }
+    if (owner) GFRefresh(owner);
+}
+static void GFSmallLayout(UIView *s,SEL c) { GFNativeCallback(s,c,GFSmall.layout,nil,NO,NO); }
+static void GFLargeLayout(UIView *s,SEL c) { GFNativeCallback(s,c,GFLarge.layout,nil,NO,NO); }
+static void GFSmallWindow(UIView *s,SEL c) { GFNativeCallback(s,c,GFSmall.window,nil,NO,NO); }
+static void GFLargeWindow(UIView *s,SEL c) { GFNativeCallback(s,c,GFLarge.window,nil,NO,NO); }
+static void GFSmallTraits(UIView *s,SEL c,UITraitCollection *p) { GFNativeCallback(s,c,GFSmall.traits,p,YES,NO); }
+static void GFLargeTraits(UIView *s,SEL c,UITraitCollection *p) { GFNativeCallback(s,c,GFLarge.traits,p,YES,NO); }
+static void GFMaterialLayout(UIView *s,SEL c) { GFNativeCallback(s,c,GFMaterialHooks.layout,nil,NO,YES); }
+static void GFMaterialWindow(UIView *s,SEL c) { GFNativeCallback(s,c,GFMaterialHooks.window,nil,NO,YES); }
+static void GFMaterialTraits(UIView *s,SEL c,UITraitCollection *p) { GFNativeCallback(s,c,GFMaterialHooks.traits,p,YES,YES); }
 static BOOL GFSignature(Method method, unsigned count) {
     if (!method || method_getNumberOfArguments(method) != count) return NO;
     char type[32]; method_getReturnType(method,type,sizeof(type));
@@ -344,6 +501,8 @@ __attribute__((constructor)) static void GFInitialize(void) {
     static dispatch_once_t once;
     dispatch_once(&once,^{
         dispatch_async(dispatch_get_main_queue(),^{
+            GFInstallLayerHook();
+            GFInstall(&GFMaterialHooks,@"MTMaterialView",(IMP)GFMaterialLayout,(IMP)GFMaterialWindow,(IMP)GFMaterialTraits);
             GFInstall(&GFSmall,@"SBFolderIconImageView",(IMP)GFSmallLayout,(IMP)GFSmallWindow,(IMP)GFSmallTraits);
             GFInstall(&GFLarge,@"SBFolderBackgroundView",(IMP)GFLargeLayout,(IMP)GFLargeWindow,(IMP)GFLargeTraits);
             CFNotificationCenterRef center = CFNotificationCenterGetDarwinNotifyCenter();
