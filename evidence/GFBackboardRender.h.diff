@@ -1,0 +1,20 @@
+--- normalized-baseline/NGBackboardRender.h
++++ backboard/GFBackboardRender.h
+@@ -8,7 +8,7 @@
+ #endif
+ 
+ typedef struct GFBackboardRoute {
+-    bool isFloating;
++    uint32_t slot;
+     bool isDark;
+ } GFBackboardRoute;
+ 
+@@ -49,6 +49,8 @@
+ void GFBackboardRender14(void *self, void *filter, uintptr_t opaque2, void *context,
+                          float opacity, void *sourceSurface, float scale, double opaqueD2,
+                          uintptr_t opaque5, uintptr_t opaque6, uintptr_t opaque7);
++// One-way process-lifetime circuit breaker; restores SpringBoard native material.
++void GFBackboardDisableAfterRenderFailure(void);
+ void GFBackboardRenderShutdown(void);
+ 
+ #ifdef __cplusplus

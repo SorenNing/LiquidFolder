@@ -1,0 +1,47 @@
+--- normalized-baseline/NGTheseusClearRenderer.mm
++++ backboard/GFTheseusClearRenderer.mm
+@@ -254,7 +254,7 @@
+     }
+ }
+ 
+-static void EncodeBlurPass(id<MTLCommandBuffer> commandBuffer,
++static bool EncodeBlurPass(id<MTLCommandBuffer> commandBuffer,
+                            id<MTLRenderPipelineState> pipeline,
+                            id<MTLBuffer> quadBuffer,
+                            id<MTLTexture> srcTex,
+@@ -266,7 +266,7 @@
+     pass.colorAttachments[0].loadAction = MTLLoadActionDontCare;
+     pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+     id<MTLRenderCommandEncoder> enc = [commandBuffer renderCommandEncoderWithDescriptor:pass];
+-    if (!enc) return;
++    if (!enc) return false;
+     GFTheseusBlurParams blurParams;
+     // Step in destination texel coordinates so half-res pass 1 bilinearly averages 2x2 source blocks in one pass.
+     blurParams.texelSize = simd_make_float2(1.0f / (float)dstTex.width, 1.0f / (float)dstTex.height);
+@@ -279,6 +279,7 @@
+     [enc setFragmentBuffer:weightsBuffer offset:0 atIndex:1];
+     [enc drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4];
+     [enc endEncoding];
++    return true;
+ }
+ 
+ } // namespace
+@@ -525,13 +526,11 @@
+         CheckinScratchTriple(scratchA, detailTex, coarseTex);
+     }];
+ 
+-    // Pass 1 & 2: detail separable Gaussian blur (source -> scratchA -> detailTex)
+-    EncodeBlurPass(commandBuffer, pipes.blurV, quadBuffer, sourceTexture, scratchA, detailWeights, detailRadius);
+-    EncodeBlurPass(commandBuffer, pipes.blurH, quadBuffer, scratchA, detailTex, detailWeights, detailRadius);
+-
+-    // Pass 3 & 4: coarse separable Gaussian blur (detailTex -> scratchA -> coarseTex)
+-    EncodeBlurPass(commandBuffer, pipes.blurV, quadBuffer, detailTex, scratchA, coarseWeights, coarseRadius);
+-    EncodeBlurPass(commandBuffer, pipes.blurH, quadBuffer, scratchA, coarseTex, coarseWeights, coarseRadius);
++    // Preserve all four passes and their ordering; stop on encoder failure.
++    if (!EncodeBlurPass(commandBuffer, pipes.blurV, quadBuffer, sourceTexture, scratchA, detailWeights, detailRadius) ||
++        !EncodeBlurPass(commandBuffer, pipes.blurH, quadBuffer, scratchA, detailTex, detailWeights, detailRadius) ||
++        !EncodeBlurPass(commandBuffer, pipes.blurV, quadBuffer, detailTex, scratchA, coarseWeights, coarseRadius) ||
++        !EncodeBlurPass(commandBuffer, pipes.blurH, quadBuffer, scratchA, coarseTex, coarseWeights, coarseRadius)) return NO;
+ 
+     // Pass 5: original TheseusShaders.metal glassRenderFragment into QuartzCore destination
+     GFTheseusGlassParams params;

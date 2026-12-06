@@ -1,0 +1,63 @@
+--- normalized-baseline/NGBackboardRegister.mm
++++ backboard/GFBackboardRegister.mm
+@@ -291,6 +291,8 @@
+         return;
+     }
+     if (!*gSymbols.filterTableSlot) {
++        static unsigned attempts = 0;
++        if (++attempts >= 40) { PublishReadyState(GF_FOLDER_READY_OFF, false); return; }
+         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 250000000LL),
+                        dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+             RegisterFilters();
+@@ -310,24 +312,21 @@
+     }
+ 
+     const void *descriptor = gSymbols.gaussianDescriptor;
+-    struct FilterEntry {
+-        const char *name;
+-        GFBackboardRoute route;
+-    };
+-    static const FilterEntry kEntries[] = {
+-        { GF_FOLDER_FILTER_DOCK_LIGHT,            { false, false } },
+-        { GF_FOLDER_FILTER_DOCK_LIGHT ".v1",      { false, false } },
+-        { GF_FOLDER_FILTER_DOCK_DARK,             { false, true  } },
+-        { GF_FOLDER_FILTER_DOCK_DARK ".v1",       { false, true  } },
+-        { GF_FOLDER_FILTER_FLOATIGF_LIGHT,        { true,  false } },
+-        { GF_FOLDER_FILTER_FLOATIGF_LIGHT ".v1",  { true,  false } },
+-        { GF_FOLDER_FILTER_FLOATIGF_DARK,         { true,  true  } },
+-        { GF_FOLDER_FILTER_FLOATIGF_DARK ".v1",   { true,  true  } },
+-    };
+-    for (const auto &entry : kEntries) {
+-        AddFilterName(entry.name, descriptor, entry.route);
+-    }
+-
++    for (uint32_t slot = 0; slot < GF_FOLDER_MAX_SLOTS; ++slot) {
++        for (unsigned dark = 0; dark < 2; ++dark) {
++            for (unsigned variant = 0; variant < 2; ++variant) {
++                char name[192];
++                snprintf(name, sizeof(name), GF_FOLDER_FILTER_PREFIX "%u.%s.v%u",
++                         slot, dark ? "dark" : "light", variant);
++                AddFilterName(name, descriptor, { slot, dark != 0 });
++            }
++        }
++    }
++
++    os_unfair_lock_lock(&gRouteLock);
++    bool complete = RouteMap().size() == (size_t)GF_FOLDER_MAX_SLOTS * 4;
++    os_unfair_lock_unlock(&gRouteLock);
++    if (!complete) { PublishReadyState(GF_FOLDER_READY_OFF, false); return; }
+     gInstalled = true;
+     PublishReadyState(gIdentityHooked ? GF_FOLDER_READY_IDENTITY_HOOKED : GF_FOLDER_READY_PROBE_FALLBACK,
+                       false);
+@@ -340,6 +339,11 @@
+ }
+ 
+ } // namespace
++
++void GFBackboardDisableAfterRenderFailure(void) {
++    static dispatch_once_t once;
++    dispatch_once(&once, ^{ PublishReadyState(GF_FOLDER_READY_OFF, true); });
++}
+ 
+ #ifndef GF_TESTING
+ __attribute__((constructor)) static void GFBackboardInit(void) {

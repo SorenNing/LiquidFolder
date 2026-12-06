@@ -1,0 +1,134 @@
+--- normalized-baseline/NGBackboardRender.mm
++++ backboard/GFBackboardRender.mm
+@@ -4,16 +4,17 @@
+ #import <os/lock.h>
+ #include <notify.h>
+ #include <string.h>
++#include <stdio.h>
+ 
+ namespace {
+ 
+ static GFBackboardRenderBindings gBindings{};
+ static bool gConfigured = false;
+ static os_unfair_lock gNotifyLock = OS_UNFAIR_LOCK_INIT;
+-static int gStateTokens[2] = {-1, -1};
+-static bool gStateRegistered[2] = {false, false};
+-static bool gHasCachedGeometry[2] = {false, false};
+-static GFFolderGeometryState gCachedGeometry[2] = {};
++static int gStateTokens[GF_FOLDER_MAX_SLOTS] = {};
++static bool gStateRegistered[GF_FOLDER_MAX_SLOTS] = {};
++static bool gHasCachedGeometry[GF_FOLDER_MAX_SLOTS] = {};
++static GFFolderGeometryState gCachedGeometry[GF_FOLDER_MAX_SLOTS] = {};
+ 
+ struct RenderCall {
+     void *self;
+@@ -52,40 +53,33 @@
+         : (source - destination <= 64);
+ }
+ 
+-static GFFolderGeometryState ReadDockGeometry(bool isFloating) {
+-    GFFolderGeometryState empty = {0.0f, 0.0f, 0.0f, 3.0f, false, false, false};
+-    int slot = isFloating ? 1 : 0;
+-    static const char *const kSlotNames[2] = { GF_FOLDER_STATE_SLOT_DOCK, GF_FOLDER_STATE_SLOT_FLOATIGF };
++static GFFolderGeometryState ReadFolderGeometry(uint32_t slot) {
++    GFFolderGeometryState empty{};
++    if (slot >= GF_FOLDER_MAX_SLOTS) return empty;
+     os_unfair_lock_lock(&gNotifyLock);
+     if (!gStateRegistered[slot]) {
++        char name[128];
++        snprintf(name, sizeof(name), GF_FOLDER_STATE_SLOT_PREFIX "%u", slot);
+         int token = -1;
+-        if (notify_register_check(kSlotNames[slot], &token) == NOTIFY_STATUS_OK) {
++        if (notify_register_check(name, &token) == NOTIFY_STATUS_OK) {
+             gStateTokens[slot] = token;
+             gStateRegistered[slot] = true;
+-            gHasCachedGeometry[slot] = false;
+         }
+     }
+     int token = gStateRegistered[slot] ? gStateTokens[slot] : -1;
+-    if (token < 0) {
+-        os_unfair_lock_unlock(&gNotifyLock);
+-        return empty;
+-    }
++    if (token < 0) { os_unfair_lock_unlock(&gNotifyLock); return empty; }
+     int changed = 0;
+     if (gHasCachedGeometry[slot] &&
+-        notify_check(token, &changed) == NOTIFY_STATUS_OK &&
+-        changed == 0) {
++        notify_check(token, &changed) == NOTIFY_STATUS_OK && changed == 0) {
+         GFFolderGeometryState cached = gCachedGeometry[slot];
+         os_unfair_lock_unlock(&gNotifyLock);
+         return cached;
+     }
+-    os_unfair_lock_unlock(&gNotifyLock);
+-
+     uint64_t packed = 0;
+-    if (notify_get_state(token, &packed) != NOTIFY_STATUS_OK) return empty;
+-    GFFolderGeometryState decoded = GFFolderUnpackGeometryState(packed);
+-    os_unfair_lock_lock(&gNotifyLock);
++    bool ok = notify_get_state(token, &packed) == NOTIFY_STATUS_OK;
++    GFFolderGeometryState decoded = ok ? GFFolderUnpackGeometryState(packed) : empty;
+     gCachedGeometry[slot] = decoded;
+-    gHasCachedGeometry[slot] = true;
++    gHasCachedGeometry[slot] = ok;
+     os_unfair_lock_unlock(&gNotifyLock);
+     return decoded;
+ }
+@@ -116,6 +110,7 @@
+     id<MTLTexture> source = ReadObjCField(a.surface, layout.sourceTextureOffset);
+     if (!initialCommand || !source) {
+         RunStockPass(a);
++        GFBackboardDisableAfterRenderFailure();
+         return;
+     }
+ 
+@@ -130,23 +125,29 @@
+     RunStockPass(a);
+ 
+     void *destSurface = ReadField<void *>(a.context, layout.contextDestinationOffset);
+-    if ((uintptr_t)destSurface < 0x10000u) return;
++    if ((uintptr_t)destSurface < 0x10000u) { GFBackboardDisableAfterRenderFailure(); return; }
+     id<MTLTexture> destination = ReadObjCField(destSurface, layout.destinationTextureOffset);
+     id<MTLCommandBuffer> command = ReadObjCField(a.context, layout.commandBufferOffset);
+     id<MTLDevice> device = source.device;
+-    if (!destination || !command || !device) return;
+-    if (destination.device != device) return;
+-    if (!DimensionMatches(source.width, destination.width) ||
+-        !DimensionMatches(source.height, destination.height)) return;
+-    if (!(destination.usage & MTLTextureUsageRenderTarget)) return;
+-    if (!gBindings.stopEncoders) return;
++    if (!destination || !command || !device || destination.device != device ||
++        !DimensionMatches(source.width, destination.width) ||
++        !DimensionMatches(source.height, destination.height) ||
++        !(destination.usage & MTLTextureUsageRenderTarget) || !gBindings.stopEncoders) {
++        GFBackboardDisableAfterRenderFailure(); return;
++    }
+ 
+     gBindings.stopEncoders(a.context);
+     command = ReadObjCField(a.context, layout.commandBufferOffset);
+-    if (!command) return;
+-
+-    GFFolderGeometryState geometry = ReadDockGeometry(route.isFloating);
+-    GFTheseusRenderToDestination(device, nil, command, source, destination, &geometry, route.isDark);
++    if (!command) { GFBackboardDisableAfterRenderFailure(); return; }
++
++    GFFolderGeometryState geometry = ReadFolderGeometry(route.slot);
++    if (!geometry.valid) return; // retired route, not a renderer fault
++    if (!GFTheseusRenderToDestination(device, nil, command, source, destination, &geometry, route.isDark)) {
++        GFBackboardDisableAfterRenderFailure(); return;
++    }
++    [command addCompletedHandler:^(id<MTLCommandBuffer> completed) {
++        if (completed.status == MTLCommandBufferStatusError) GFBackboardDisableAfterRenderFailure();
++    }];
+ }
+ 
+ } // namespace
+@@ -195,7 +196,7 @@
+ void GFBackboardRenderShutdown(void) {
+     gConfigured = false;
+     os_unfair_lock_lock(&gNotifyLock);
+-    for (int i = 0; i < 2; ++i) {
++    for (int i = 0; i < GF_FOLDER_MAX_SLOTS; ++i) {
+         if (gStateRegistered[i] && gStateTokens[i] >= 0) notify_cancel(gStateTokens[i]);
+         gStateRegistered[i] = false;
+         gStateTokens[i] = -1;
