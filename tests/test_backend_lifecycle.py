@@ -50,6 +50,7 @@ static void GFCheck(bool ok, const char *expression, int line) {
 
 static uint64_t gPacked[GF_FOLDER_MAX_SLOTS] = {};
 static bool gChanged[GF_FOLDER_MAX_SLOTS] = {};
+static bool gReadFails[GF_FOLDER_MAX_SLOTS] = {};
 static unsigned gReads[GF_FOLDER_MAX_SLOTS] = {};
 static unsigned gReadyWrites = 0, gReadyPosts = 0;
 static uint32_t GFSlotForToken(int token) {
@@ -73,8 +74,9 @@ static uint32_t GFMockCheck(int token, int *changed) {
 }
 static uint32_t GFMockGet(int token, uint64_t *state) {
     uint32_t slot = GFSlotForToken(token);
-    *state = gPacked[slot];
     ++gReads[slot];
+    if (gReadFails[slot]) return NOTIFY_STATUS_FAILED;
+    *state = gPacked[slot];
     gChanged[slot] = false;
     return NOTIFY_STATUS_OK;
 }
@@ -367,6 +369,24 @@ static void GFSlotsAndRetirement() {
     puts("PASS independent_slots_and_retired_geometry");
 }
 
+static void GFStableAtomThemeAndIPCFailure() {
+    gCase="stable_atom_live_theme_and_ipc_error";
+    GFFixture fixture(3);
+    fixture.expectRender();
+    GFSetGeometry(3,120,true); // same light.v0 route; shared geometry is dark
+    fixture.run();
+    CHECK(gObservations.back().isDark);
+    CHECK(gObservations.back().geometry.isDark);
+    gReadFails[3]=true; gChanged[3]=true;
+    unsigned before=gRenderCalls;
+    fixture.run();
+    CHECK(gRenderCalls==before+1);
+    CHECK(gObservations.back().isDark); // failed read cannot blank a live route
+    gReadFails[3]=false;
+    GFSetGeometry(3,120,false);
+    fixture.expectRender();
+    puts("PASS stable_atom_live_theme_and_ipc_error");
+}
 int main() {
     @autoreleasepool {
         GFBackboardRenderBindings bindings{};
@@ -400,6 +420,7 @@ int main() {
         GFFault("render_returns_NO", [](GFFixture &) { gRenderResult = NO; }, 1, 1);
         GFCompletionError();
         GFSlotsAndRetirement();
+        GFStableAtomThemeAndIPCFailure();
         GFAvailable();
         GFBackboardRenderShutdown();
         CHECK(!gConfigured && gShutdownCalls == 1);

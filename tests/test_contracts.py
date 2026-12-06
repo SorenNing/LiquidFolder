@@ -8,9 +8,10 @@ T=(P/'backboard/GFTheseusClearRenderer.mm').read_text()
 class Contracts(unittest.TestCase):
     def test_python_parse_without_execution(self):
         for f in list((P/'tools').glob('*.py'))+list((P/'tests').glob('*.py')): ast.parse(f.read_text(),str(f))
-    def test_only_two_target_classes(self):
+    def test_exact_folder_and_library_target_classes(self):
         self.assertIn('GFInstall(&GFSmall,@"SBFolderIconImageView"',S)
         self.assertIn('GFInstall(&GFLarge,@"SBFolderBackgroundView"',S)
+        self.assertIn('GFInstall(&GFAppLibrary,@"SBHLibraryCategoryPodBackgroundView"',S)
         self.assertNotIn('NSClassFromString(@"SBFolderControllerBackgroundView")',S)
     def test_direct_unambiguous_material(self):
         f=S[S.index('static UIView *GFMaterial('):S.index('static CGFloat GFNativeRadius(')]
@@ -79,7 +80,7 @@ class Contracts(unittest.TestCase):
         for f in evidence['backboard']: self.assertEqual(hashlib.sha256((P/f['path']).read_bytes()).hexdigest(),f['actualSHA256'])
     def test_names_authorship_and_no_extra_features(self):
         cfg=json.loads((P/'packaging/config.json').read_text())
-        self.assertEqual(cfg['version'],'0.1.2')
+        self.assertEqual(cfg['version'],'0.1.3')
         self.assertEqual(cfg['displayName'],'液态文件夹')
         control=(P/'control').read_text()
         for text in ('Name: 液态文件夹','Maintainer: Ning','Author: Ning'): self.assertIn(text,control)

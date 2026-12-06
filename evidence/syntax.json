@@ -1,4 +1,5 @@
 {
+  "scope": "changed translation units only",
   "mode": "syntax-only, no object/link/Metal/deb",
   "sdk": "/opt/theos/sdks/iPhoneOS16.5.sdk",
   "results": [
@@ -22,32 +23,8 @@
         "-Werror=return-type",
         "-I/var/minis/shared/GlassFolder/src",
         "-I/var/minis/shared/GlassFolder/backboard",
-        "-I/tmp/gf-syntax-6r0djsv9",
+        "-I/tmp/gf-syntax-d33uko8_",
         "/var/minis/shared/GlassFolder/src/GFFolder.mm"
-      ]
-    },
-    {
-      "source": "backboard/GFBackboardRegister.mm",
-      "target": "arm64",
-      "exit": 0,
-      "output": "",
-      "command": [
-        "clang++",
-        "-target",
-        "arm64-apple-ios15.0",
-        "-isysroot",
-        "/opt/theos/sdks/iPhoneOS16.5.sdk",
-        "-std=c++17",
-        "-stdlib=libc++",
-        "-fobjc-arc",
-        "-fblocks",
-        "-fsyntax-only",
-        "-Werror=implicit-function-declaration",
-        "-Werror=return-type",
-        "-I/var/minis/shared/GlassFolder/src",
-        "-I/var/minis/shared/GlassFolder/backboard",
-        "-I/tmp/gf-syntax-6r0djsv9",
-        "/var/minis/shared/GlassFolder/backboard/GFBackboardRegister.mm"
       ]
     },
     {
@@ -70,56 +47,8 @@
         "-Werror=return-type",
         "-I/var/minis/shared/GlassFolder/src",
         "-I/var/minis/shared/GlassFolder/backboard",
-        "-I/tmp/gf-syntax-6r0djsv9",
+        "-I/tmp/gf-syntax-d33uko8_",
         "/var/minis/shared/GlassFolder/backboard/GFBackboardRender.mm"
-      ]
-    },
-    {
-      "source": "backboard/GFBackboardResolver.mm",
-      "target": "arm64",
-      "exit": 0,
-      "output": "",
-      "command": [
-        "clang++",
-        "-target",
-        "arm64-apple-ios15.0",
-        "-isysroot",
-        "/opt/theos/sdks/iPhoneOS16.5.sdk",
-        "-std=c++17",
-        "-stdlib=libc++",
-        "-fobjc-arc",
-        "-fblocks",
-        "-fsyntax-only",
-        "-Werror=implicit-function-declaration",
-        "-Werror=return-type",
-        "-I/var/minis/shared/GlassFolder/src",
-        "-I/var/minis/shared/GlassFolder/backboard",
-        "-I/tmp/gf-syntax-6r0djsv9",
-        "/var/minis/shared/GlassFolder/backboard/GFBackboardResolver.mm"
-      ]
-    },
-    {
-      "source": "backboard/GFTheseusClearRenderer.mm",
-      "target": "arm64",
-      "exit": 0,
-      "output": "",
-      "command": [
-        "clang++",
-        "-target",
-        "arm64-apple-ios15.0",
-        "-isysroot",
-        "/opt/theos/sdks/iPhoneOS16.5.sdk",
-        "-std=c++17",
-        "-stdlib=libc++",
-        "-fobjc-arc",
-        "-fblocks",
-        "-fsyntax-only",
-        "-Werror=implicit-function-declaration",
-        "-Werror=return-type",
-        "-I/var/minis/shared/GlassFolder/src",
-        "-I/var/minis/shared/GlassFolder/backboard",
-        "-I/tmp/gf-syntax-6r0djsv9",
-        "/var/minis/shared/GlassFolder/backboard/GFTheseusClearRenderer.mm"
       ]
     },
     {
@@ -142,39 +71,15 @@
         "-Werror=return-type",
         "-I/var/minis/shared/GlassFolder/src",
         "-I/var/minis/shared/GlassFolder/backboard",
-        "-I/tmp/gf-syntax-6r0djsv9",
+        "-I/tmp/gf-syntax-d33uko8_",
         "/var/minis/shared/GlassFolder/src/GFFolder.mm"
-      ]
-    },
-    {
-      "source": "backboard/GFBackboardRegister.mm",
-      "target": "arm64e",
-      "exit": 0,
-      "output": "",
-      "command": [
-        "clang++",
-        "-target",
-        "arm64e-apple-ios15.0",
-        "-isysroot",
-        "/opt/theos/sdks/iPhoneOS16.5.sdk",
-        "-std=c++17",
-        "-stdlib=libc++",
-        "-fobjc-arc",
-        "-fblocks",
-        "-fsyntax-only",
-        "-Werror=implicit-function-declaration",
-        "-Werror=return-type",
-        "-I/var/minis/shared/GlassFolder/src",
-        "-I/var/minis/shared/GlassFolder/backboard",
-        "-I/tmp/gf-syntax-6r0djsv9",
-        "/var/minis/shared/GlassFolder/backboard/GFBackboardRegister.mm"
       ]
     },
     {
       "source": "backboard/GFBackboardRender.mm",
       "target": "arm64e",
-      "exit": 0,
-      "output": "",
+      "exit": 124,
+      "output": "Syntax check timed out after 60s; not a pass",
       "command": [
         "clang++",
         "-target",
@@ -190,60 +95,12 @@
         "-Werror=return-type",
         "-I/var/minis/shared/GlassFolder/src",
         "-I/var/minis/shared/GlassFolder/backboard",
-        "-I/tmp/gf-syntax-6r0djsv9",
+        "-I/tmp/gf-syntax-d33uko8_",
         "/var/minis/shared/GlassFolder/backboard/GFBackboardRender.mm"
-      ]
-    },
-    {
-      "source": "backboard/GFBackboardResolver.mm",
-      "target": "arm64e",
-      "exit": 0,
-      "output": "",
-      "command": [
-        "clang++",
-        "-target",
-        "arm64e-apple-ios15.0",
-        "-isysroot",
-        "/opt/theos/sdks/iPhoneOS16.5.sdk",
-        "-std=c++17",
-        "-stdlib=libc++",
-        "-fobjc-arc",
-        "-fblocks",
-        "-fsyntax-only",
-        "-Werror=implicit-function-declaration",
-        "-Werror=return-type",
-        "-I/var/minis/shared/GlassFolder/src",
-        "-I/var/minis/shared/GlassFolder/backboard",
-        "-I/tmp/gf-syntax-6r0djsv9",
-        "/var/minis/shared/GlassFolder/backboard/GFBackboardResolver.mm"
-      ]
-    },
-    {
-      "source": "backboard/GFTheseusClearRenderer.mm",
-      "target": "arm64e",
-      "exit": 0,
-      "output": "",
-      "command": [
-        "clang++",
-        "-target",
-        "arm64e-apple-ios15.0",
-        "-isysroot",
-        "/opt/theos/sdks/iPhoneOS16.5.sdk",
-        "-std=c++17",
-        "-stdlib=libc++",
-        "-fobjc-arc",
-        "-fblocks",
-        "-fsyntax-only",
-        "-Werror=implicit-function-declaration",
-        "-Werror=return-type",
-        "-I/var/minis/shared/GlassFolder/src",
-        "-I/var/minis/shared/GlassFolder/backboard",
-        "-I/tmp/gf-syntax-6r0djsv9",
-        "/var/minis/shared/GlassFolder/backboard/GFTheseusClearRenderer.mm"
       ]
     }
   ],
-  "passed": true,
+  "passed": false,
   "nativeUIKitExecuted": false,
   "MetalCompiled": false,
   "debBuilt": false

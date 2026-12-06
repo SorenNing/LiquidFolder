@@ -1,11 +1,10 @@
 # 液态文件夹（LiquidFolder）
 
 独立文件夹背景材质插件。唯一渲染基线：**GlassSwitchDock 0.1.25 / e51729f 优化版**。
-包 ID：`com.ning.glassfolder`；版本 `0.1.2`；Author / Maintainer：`Ning`。
+包 ID：`com.ning.glassfolder`；版本 `0.1.3`；Author / Maintainer：`Ning`。
 源码仓库：`SorenNing/LiquidFolder`。原 Dock 仓库不修改。
 
-## 原层直接替换
-
+本版新增 App 资源库分类文件夹：只适配 `SBHLibraryCategoryPodBackgroundView`，仍须该目标唯一直接 `MTMaterialView` 且其层树唯一 `CABackdropLayer` 才替换；不扩展到整页 App 资源库或图标列表。
 - 小文件夹：`SBFolderIconImageView` 的直接唯一 `MTMaterialView`。
 - 大文件夹：`SBFolderBackgroundView` 的直接唯一 `MTMaterialView`。
 - 只在该材质自己的 layer 子树中有界查找唯一 `CABackdropLayer`，直接把其滤镜换为文件夹专属 Theseus Clear。
@@ -14,8 +13,20 @@
 - 暂时离窗、隐藏或处于动画不会注销现有替换。用户关闭、宿主销毁或真实目标层换代时清理，才恢复保存的系统配置。
 - 不搜索或处理 `SBFolderControllerBackgroundView` 等全屏背景；多个候选不猜测，不硬编码私有圆角 getter。
 
-## 0.1.2 光影强度
-在保留 0.1.25 Clear 几何、阴影偏移、模糊与折射不变的前提下，对原生轮廓线/边缘光、暗边 band、可配置内环/投影强度及高光能量统一乘 1.6（+60%）。派生 shader 从未修改的 Vendor 原文件按固定锚点生成，CI 测试逐字验证只改限定点并在主机上采样验证增益；实际 metallib 的 SHA256 与参数证明随每架构构建产物交付。Clear 当前将独立投影/内环强度设为 0，因此不凭空开启；零仍为零。宽度、blur sigma、折射、形状和动画不变。数字增益不等同实机感知亮度精确提高 60%，需设备目视确认。
+## 0.1.3 光影：真实暗边与外阴影
+派生 shader 保留 0.1.25 Theseus Clear 实时折射、几何与背景模糊；Vendor 原文件不改。原生轮廓线/边缘光仍为 1.6（+60%）增益。暗边不再叠加旧 face-color band，改用 GlassPlatterDock `8b1174c1a891f58ee6f42728fcad7d1c4fb101eb` 中 `Vendor/GlassPlatter/GlassPlatterView.swift` 的 `edgeShadeLayer`：`ngRimCoverage`（118–130 行）与实际启用的 `antialias: true` 分支（163–179 行）。
+
+- 令 `C(d)` 为原 Swift 的单位像素精确面积覆盖率，`s=(nx²)³`。外部第 1/2 像素环的 alpha 为 `(C(d−1)−C(d))×A + (C(d−2)−C(d−1))×B`；深色 `A=0.70s, B=0.34s`，浅色 `A=0.12+0.23s, B=0.06+0.11s`。
+- 内侧 `depth=max(−d,0)`：上缘（`ny<0`）增加 `0.016×exp(−((depth−33)/18)²)×ny²×C(d)`，侧缘增加 `0.021×exp(−(depth/35)²)×nx²×C(d)`。距离、1/2 像素环及 33/18/35 全为**物理渲染像素**，不是 pt，不再乘 displayScale；映射到既有原生轮廓和法线，不另造 capsule 几何。
+- 总暗边 alpha **只乘一次 1.6** 后 clamp，以黑色 source-over 合成，再接既有边缘高光。保留解析浮点曲线，不重建 Swift 中间 UInt8 位图，因此不宣称最终像素/量化完全相同；原层 mask 仍可裁剪外侧环。
+
+外阴影来源为同一 Swift 的 `updateShadow`（104–114 行）和 `shadowImage`：黑色、基础 opacity `0.012`、Gaussian σ `2.8pt`、偏移 `(0,8.03pt)`，没有额外 layer opacity 相乘。沿用一次增益后的 opacity 为 **0.0192**，不得再乘 1.6。Metal 的 `glassShadow.x/y` 继续为 0，避免双重投影；保留 CABackdropLayer 原 mask、有限输出区域时，打开 shader uniform 不能证明外投影可见。前端已在原 folder/category 的既有原生宿主 CALayer 上设置真实 `shadowColor/shadowOpacity/shadowRadius/shadowOffset/shadowPath`，保存/恢复旧值；path 仅取原背景轮廓，不取图标内容，不增加 UIView/layer，不改原 mask/clip。宿主自身及祖先若裁剪，投影仍可能被裁掉。`shadowRadius=2.8` 为原生近似，不能当成与源图像 Gaussian σ 逐像素等价的证明。
+
+`tools/folder-lighting.py` 输出曲线来源 SHA256、单次增益和外阴影交接参数；它不替前端安装原生 shadow。光影测试保留对新增授权变换逐点逆变换回 Vendor 的严格证明，并执行派生 shader 的真实 CPU helper，对明暗方向、AA 分段边界及 Gaussian 尾部进行数值核对。实际 Metal 编译、原 mask 下的可见性与感知亮度仍须 Apple 工具链/设备验收。
+
+## 0.1.3 过渡稳定性
+
+目标层改用固定 `light.v0` atom，几何和明暗由共享状态更新，后端直接读取 `geometry.isDark`，不因每次布局更换 CAFilter 身份。主线程系统 recipe 写回先保存而不向合成器提交短暂的原生/空滤镜；原生回调后只修复真正变化的配置。目标层换代在同一事务接管，旧层保留有界过渡宽限而非先拆再建。解锁/回到前台由系统事件刷新已有绑定，无周期扫描；临时 IPC 读取失败保留上一有效几何，但显式退休仍生效。这些为源码缺陷的定向修复，尚非真机闪烁完全消失的证明。
 
 ## 0.1.1 失效修复
 

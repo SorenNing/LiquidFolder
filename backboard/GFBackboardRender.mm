@@ -77,6 +77,13 @@ static GFFolderGeometryState ReadFolderGeometry(uint32_t slot) {
     }
     uint64_t packed = 0;
     bool ok = notify_get_state(token, &packed) == NOTIFY_STATUS_OK;
+    // A failed IPC read is not explicit retirement (packed==0). Preserve the
+    // last valid state so unlock-time notify churn cannot blank a live layer.
+    if (!ok && gHasCachedGeometry[slot]) {
+        GFFolderGeometryState cached=gCachedGeometry[slot];
+        os_unfair_lock_unlock(&gNotifyLock);
+        return cached;
+    }
     GFFolderGeometryState decoded = ok ? GFFolderUnpackGeometryState(packed) : empty;
     gCachedGeometry[slot] = decoded;
     gHasCachedGeometry[slot] = ok;
@@ -117,7 +124,7 @@ static void GFRenderDiagnostic(unsigned reason, uint32_t slot) {
             "shared-command-error", "encoded-success", "reserved"};
         [events addObject:@{@"reason": @(names[reason]), @"slot": @(slot),
                             @"time": @([NSDate date].timeIntervalSince1970)}];
-        NSDictionary *report = @{@"version": @"0.1.2", @"policy": @"skip-frame-retain-replacement",
+        NSDictionary *report = @{@"version": @"0.1.3", @"policy": @"skip-frame-retain-replacement",
                                   @"events": events};
         NSData *data = [NSJSONSerialization dataWithJSONObject:report options:0 error:nil];
         [data writeToFile:@GF_FOLDER_RENDER_DIAGNOSTIC_PATH options:NSDataWritingAtomic error:nil];
@@ -174,7 +181,7 @@ static void ExecuteRender(const RenderCall &a) {
     command = ReadObjCField(a.context, layout.commandBufferOffset);
     if (!command) { GFRenderDiagnostic(3, route.slot); return; }
 
-    if (!GFTheseusRenderToDestination(device, nil, command, source, destination, &geometry, route.isDark)) {
+    if (!GFTheseusRenderToDestination(device, nil, command, source, destination, &geometry, geometry.isDark)) {
         GFRenderDiagnostic(4, route.slot); return;
     }
     // This buffer belongs to QuartzCore and may contain other plugins' work.

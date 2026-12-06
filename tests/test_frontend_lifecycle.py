@@ -65,6 +65,7 @@ typedef NS_ENUM(NSInteger, UIUserInterfaceStyle) { UIUserInterfaceStyleLight=1, 
 // Real CALayer geometry/masks/animations, only private filter/config properties are doubled.
 @interface GFTestBackdropLayer:CALayer
 @property(copy) NSArray *testFilters;
+@property NSUInteger filterWrites;
 @property BOOL enabled;
 @property double scale;
 @property(copy) NSString *groupName;
@@ -74,7 +75,7 @@ typedef NS_ENUM(NSInteger, UIUserInterfaceStyle) { UIUserInterfaceStyleLight=1, 
 @end
 @implementation GFTestBackdropLayer
 - (NSArray *)filters { return _testFilters; }
-- (void)setFilters:(NSArray *)filters { _testFilters=[filters copy]; }
+- (void)setFilters:(NSArray *)filters { ++_filterWrites; _testFilters=[filters copy]; }
 @end
 static uint64_t gPacked[1024]={};
 static uint32_t gNextToken=0;
@@ -111,6 +112,11 @@ int main(void) { @autoreleasepool {
     GFInstallLayerHook(); GFInstallLayerHook();
     UIWindow *window=[UIWindow new]; window.screen=[UIScreen new]; window.screen.scale=3;
     UIView *owner=[UIView new]; owner.window=window;
+    owner.layer.shadowOpacity=0.33f; owner.layer.shadowRadius=4;
+    owner.layer.shadowOffset=CGSizeMake(1,2);
+    CGPathRef originalShadow=CGPathCreateWithRect(CGRectMake(1,2,3,4),NULL);
+    owner.layer.shadowPath=originalShadow; CGPathRelease(originalShadow);
+    CGPathRef savedShadow=owner.layer.shadowPath;
     GFTestMaterial *material=[GFTestMaterial new]; material.superview=owner;
     material.bounds=CGRectMake(0,0,80,80); material.layer.cornerRadius=18;
     owner.subviews=@[material];
@@ -137,13 +143,42 @@ int main(void) { @autoreleasepool {
     CHECK([layer.groupName containsString:@"slot"]);
     NSString *name=binding.filterName; uint32_t slot=binding.slot;
     GFTestFilter *updated=[GFTestFilter filterWithType:@"new-system-recipe"];
+    NSUInteger writes=layer.filterWrites;
     layer.filters=@[updated];
+    CHECK(layer.filterWrites==writes); // no stock/empty frame was submitted
     CHECK([Type(layer) isEqual:name]); CHECK(binding.originalFilters.firstObject==updated);
+    CHECK(fabs(owner.layer.shadowOpacity-0.0192)<0.000001);
+    CHECK(fabs(owner.layer.shadowRadius-2.8)<0.00001);
+    CHECK(fabs(owner.layer.shadowOffset.width)<0.00001 && fabs(owner.layer.shadowOffset.height-8.03)<0.00001);
+    CHECK(owner.layer.shadowPath!=NULL);
+    // Geometry and theme churn preserve the exact CAFilter object, not only
+    // an equal type string. The backend receives the live theme in shared IPC.
+    id stable=layer.filters.firstObject;
+    for (unsigned i=0;i<128;++i) {
+        material.bounds=CGRectMake(0,0,80+(i%17),80+(i%13));
+        layer.bounds=material.bounds;
+        owner.traitCollection.userInterfaceStyle=(i&1)?UIUserInterfaceStyleDark:UIUserInterfaceStyleLight;
+        GFRefresh(owner);
+        CHECK(layer.filters.firstObject==stable);
+        CHECK(GFFolderUnpackGeometryState(binding.packed).isDark==!!(i&1));
+    }
+    CHECK(layer.filterWrites==writes);
     layer.enabled=NO; GFRefresh(owner); CHECK(layer.enabled);
     owner.window=nil; GFRefresh(owner);
     CHECK(objc_getAssociatedObject(owner,&GFBindingKey)==binding); CHECK(binding.slot==slot);
     CHECK([Type(layer) isEqual:name]); owner.window=window; GFRefresh(owner);
     CHECK(binding.backdrop==layer); CHECK([layer.animationKeys isEqual:keys]);
+    // The material layer can be replaced during an opening/cross-fade. Both
+    // remain custom during the handoff; the old binding is retired separately.
+    GFTestBackdropLayer *replacement=[GFTestBackdropLayer layer];
+    replacement.bounds=layer.bounds; replacement.cornerRadius=18; replacement.scale=0.5;
+    replacement.filters=@[stock]; material.layer.sublayers=@[replacement];
+    GFRefresh(owner);
+    GFFolderBinding *current=objc_getAssociatedObject(owner,&GFBindingKey);
+    CHECK(current.active && current!=binding && current.backdrop==replacement);
+    CHECK([Type(layer) hasPrefix:@GF_FOLDER_FILTER_PREFIX]);
+    CHECK([Type(replacement) hasPrefix:@GF_FOLDER_FILTER_PREFIX]);
+    CHECK(GFLifecycle(owner).previousBinding==binding);
     // A different, unassociated backdrop setter must remain untouched.
     GFTestBackdropLayer *other=[GFTestBackdropLayer layer]; other.filters=@[stock];
     CHECK(other.filters.firstObject==stock);
@@ -155,6 +190,11 @@ int main(void) { @autoreleasepool {
     GFEnabledCache=NO; GFRefresh(owner);
     CHECK(objc_getAssociatedObject(owner,&GFBindingKey)==nil);
     CHECK(layer.filters.firstObject==updated); CHECK(layer.scale==0.25);
+    CHECK(replacement.filters.firstObject==stock); CHECK(replacement.scale==0.5);
+    CHECK(fabs(owner.layer.shadowOpacity-0.33)<0.000001);
+    CHECK(owner.layer.shadowRadius==4);
+    CHECK(CGSizeEqualToSize(owner.layer.shadowOffset,CGSizeMake(1,2)));
+    CHECK(CGPathEqualToPath(owner.layer.shadowPath,savedShadow));
     CHECK([layer.groupName isEqual:@"system-group"]); CHECK([layer.groupNamespace isEqual:@"system-ns"]);
     CHECK(layer.mask==mask); CHECK(CATransform3DEqualToTransform(layer.transform,transform));
     CHECK([layer.animationKeys isEqual:keys]); CHECK(other.filters.firstObject==stock);
