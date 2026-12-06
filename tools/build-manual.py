@@ -5,7 +5,7 @@ Produces native rootless arm64 or RootHide arm64e dylibs and a .deb on macOS/Xco
 No install, dispatch, upload, injection or respring support.
 """
 from pathlib import Path
-import argparse, os, platform, plistlib, shutil, subprocess
+import argparse, os, platform, plistlib, shutil, subprocess, importlib.util, hashlib, json
 P=Path(__file__).resolve().parents[1]
 def main():
     a=argparse.ArgumentParser()
@@ -25,11 +25,17 @@ def main():
     sdk=subprocess.check_output(['xcrun','--sdk','iphoneos','--show-sdk-path'],text=True).strip()
     tool=lambda n:['xcrun','--sdk','iphoneos',n]
     target=['-target',arch+'-apple-ios15.0','-isysroot',sdk]
-    shader=P/'Vendor/Theseus/Sources/Theseus/Shaders/TheseusShaders.metal'
+    spec=importlib.util.spec_from_file_location('folder_lighting',P/'tools/folder-lighting.py')
+    lighting=importlib.util.module_from_spec(spec);spec.loader.exec_module(lighting)
+    shader=out/'TheseusFolder.metal'
+    lightingProof=lighting.build(shader)
     run(tool('metal')+['-target','air64-apple-ios15.0','-isysroot',sdk,'-std=ios-metal2.4','-O2','-c',shader,'-o',out/'Theseus.air'])
     run(tool('metallib')+[out/'Theseus.air','-o',out/'Theseus.metallib'])
     raw=(out/'Theseus.metallib').read_bytes()
     if not raw.startswith(b'MTLB'): raise SystemExit('Invalid native metallib')
+    lightingProof['compiledMetallibSHA256']=hashlib.sha256(raw).hexdigest()
+    lightingProof['scheme']=args.scheme
+    (out/'folder-lighting.json').write_text(json.dumps(lightingProof,indent=2)+'\n')
     (out/'GFTheseusMetallib.inc').write_text('#include <stddef.h>\nstatic const size_t kGFTheseusMetallibSize='+str(len(raw))+';\nstatic const unsigned char kGFTheseusMetallibBytes[]={'+','.join(map(str,raw))+'};\n')
     stage=out/'stage'; dylibs=stage/prefix/'Library/MobileSubstrate/DynamicLibraries'
     dylibs.mkdir(parents=True)

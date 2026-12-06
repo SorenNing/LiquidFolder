@@ -46,6 +46,7 @@ jobs:
           python3 tests/test_contracts.py
           python3 tests/test_backend_lifecycle.py
           python3 tests/test_frontend_lifecycle.py
+          python3 tests/test_lighting_gain.py
       - name: Native Apple clang build and strict package validation
         env:
           SOURCE_DATE_EPOCH: '0'
@@ -56,5 +57,6 @@ jobs:
           path: |
             build/manual-${{ matrix.scheme }}/*.deb
             build/manual-${{ matrix.scheme }}/*-verification.json
+            build/manual-${{ matrix.scheme }}/*-lighting.json
           if-no-files-found: error
           retention-days: 30

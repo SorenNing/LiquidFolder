@@ -180,7 +180,7 @@ class Frontend(unittest.TestCase):
             source=Path(directory)/'fixture.mm'; exe=Path(directory)/'fixture'
             source.write_text(fixture_source())
             compile=subprocess.run(['xcrun','--sdk','macosx','clang++','-std=c++17','-fobjc-arc','-fblocks',
-                '-Isrc',str(source),'-framework','Foundation','-framework','QuartzCore','-o',str(exe)],
+                '-Isrc',str(source),'-framework','Foundation','-framework','QuartzCore','-framework','CoreGraphics','-o',str(exe)],
                 cwd=P,capture_output=True,text=True,timeout=120)
             self.assertEqual(compile.returncode,0,compile.stdout+compile.stderr)
             result=subprocess.run([str(exe)],capture_output=True,text=True,timeout=30)

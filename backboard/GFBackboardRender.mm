@@ -117,7 +117,7 @@ static void GFRenderDiagnostic(unsigned reason, uint32_t slot) {
             "shared-command-error", "encoded-success", "reserved"};
         [events addObject:@{@"reason": @(names[reason]), @"slot": @(slot),
                             @"time": @([NSDate date].timeIntervalSince1970)}];
-        NSDictionary *report = @{@"version": @"0.1.1", @"policy": @"skip-frame-retain-replacement",
+        NSDictionary *report = @{@"version": @"0.1.2", @"policy": @"skip-frame-retain-replacement",
                                   @"events": events};
         NSData *data = [NSJSONSerialization dataWithJSONObject:report options:0 error:nil];
         [data writeToFile:@GF_FOLDER_RENDER_DIAGNOSTIC_PATH options:NSDataWritingAtomic error:nil];
