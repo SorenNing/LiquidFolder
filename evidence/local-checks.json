@@ -32,7 +32,7 @@
     {
       "label": "test_metal_usage",
       "exit": 0,
-      "output": "test_fixture_uses_production_renderer_and_shader_generator (__main__.MetalUsage.test_fixture_uses_production_renderer_and_shader_generator) ... ok\ntest_real_metal_default_usage (__main__.MetalUsage.test_real_metal_default_usage) ... skipped 'Real Metal execution requires macOS and Apple SDK'\n\n----------------------------------------------------------------------\nRan 2 tests in 0.002s\n\nOK (skipped=1)\n"
+      "output": "test_fixture_uses_production_renderer_and_shader_generator (__main__.MetalUsage.test_fixture_uses_production_renderer_and_shader_generator) ... ok\ntest_real_metal_default_usage (__main__.MetalUsage.test_real_metal_default_usage) ... skipped 'Real Metal execution requires macOS and Apple SDK'\n\n----------------------------------------------------------------------\nRan 2 tests in 0.003s\n\nOK (skipped=1)\n"
     },
     {
       "label": "diff-check",
@@ -70,7 +70,7 @@
     "tests/test_contracts.py": "efe3ac11b0b1c750c907b037164a46fdf99d86735836f6878684969ff2698da4",
     "tests/test_frontend_lifecycle.py": "69856fcc3919a8686e14d045efa80da0e1f695157ea90cbe5595ebd1f1fa2315",
     "tests/test_lighting_gain.py": "6351d97752eb93c2dd87e79fa1400b33f0f6c2af1bf1aa6a37ac3445c75845bc",
-    "tests/test_metal_usage.py": "b05419604ec0da6f8c54f036abaf2caf5f70281a2ca6eb13b23184abbbdab956",
+    "tests/test_metal_usage.py": "b9e6c7ac3c156d7fd787e313a9ee03c87e3aad2a5cfb2f9f9c501e4b9d392444",
     ".github/workflows/build-manual.yml": "592b78dffbaf17341bde640058fefaae70c1a1d91a36c838b4cf4a8be8abd5db",
     "packaging/config.json": "816fb7d87d8fdaaf76b655e4300e2a2053d45c1702ca49f1d58a3ba3c42a0193",
     "packaging/include/roothide/LICENSE": "6fcda17dfab9672260e928a0c0917f055b9ee458d5fbf652abc58f61d0267d3c",
@@ -81,5 +81,5 @@
   "nativeExecution": false,
   "metalExecution": false,
   "deviceTested": false,
-  "note": "Portable/source tests pass; Linux skips native fixtures/Metal. Native compile and regression gates mandatory in this single CI dispatch."
+  "note": "Portable/source tests pass; Linux skips native fixtures/Metal. Native compile and regression gates mandatory in this single CI dispatch. Post-CI test-only fix: allow driver-normalized usage; no native GPU rerun, previous run failed before production package compilation."
 }
