@@ -118,12 +118,14 @@ static NSArray<NSString *> *GFConfigurationKeys(void) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         keys = @[@"scale",@"enabled",@"groupName",@"groupNamespace",
-                 @"layerUsesCoreImageFilters",@"windowServerAware"];
+                 @"layerUsesCoreImageFilters",@"windowServerAware",
+                 @"ignoresScreenClip",@"marginWidth",@"zoom",
+                 @"allowsInPlaceFiltering",@"reducesCaptureBitDepth",@"zoomEnabled"];
     });
     return keys;
 }
 static NSMutableDictionary<NSString *,id> *GFCopyConfiguration(CALayer *layer) {
-    NSMutableDictionary<NSString *,id> *out = [NSMutableDictionary dictionaryWithCapacity:6];
+    NSMutableDictionary<NSString *,id> *out = [NSMutableDictionary dictionaryWithCapacity:12];
     for (NSString *key in GFConfigurationKeys()) {
         @try { out[key] = [layer valueForKey:key] ?: NSNull.null; }
         @catch (__unused NSException *exception) {}
@@ -193,6 +195,7 @@ static void GFSetIfChanged(CALayer *layer,NSString *key,id value) {
     } @catch (__unused NSException *exception) {}
 }
 static IMP GFOriginalFilters, GFOriginalEnabled, GFOriginalScale;
+static IMP GFOriginalIgnoresScreenClip, GFOriginalMarginWidth, GFOriginalZoom, GFOriginalAllowsInPlace;
 static IMP GFOriginalBackgroundColor, GFOriginalCompositingFilter;
 static void GFApplyVisualStylingSuppression(GFFolderBinding *binding,CALayer *layer) {
     if (!binding || !binding.suppressVisualStyling || !layer) return;
@@ -236,6 +239,15 @@ static BOOL GFApply(GFFolderBinding *binding,NSString *name,BOOL probe) {
         if (binding.needsConfigSync) {
             GFSetIfChanged(layer,@"enabled",@YES);
             GFSetIfChanged(layer,@"scale",@1);
+            // Verified iOS 17.2 CABackdropLayer/MTMaterialLayer properties: prevent
+            // screen-edge clipping (387x510/510x66), blur margin expansion (245x247),
+            // material zoom, and in-place full-screen filtering.
+            GFSetIfChanged(layer,@"ignoresScreenClip",@YES);
+            GFSetIfChanged(layer,@"marginWidth",@0);
+            GFSetIfChanged(layer,@"zoom",@0);
+            GFSetIfChanged(layer,@"allowsInPlaceFiltering",@NO);
+            GFSetIfChanged(layer,@"reducesCaptureBitDepth",@NO);
+            GFSetIfChanged(layer,@"zoomEnabled",@NO);
             GFSetIfChanged(layer,@"layerUsesCoreImageFilters",@NO);
             GFSetIfChanged(layer,@"windowServerAware",@NO);
             GFSetIfChanged(layer,@"groupName",binding.groupName);
@@ -331,6 +343,46 @@ static void GFSetScale(CALayer *layer,SEL command,double scale) {
     }
     ((void(*)(id,SEL,double))GFOriginalScale)(layer,command,scale);
 }
+static void GFSetIgnoresScreenClip(CALayer *layer,SEL command,BOOL ignores) {
+    GFFolderBinding *binding = GFAssociatedBinding(layer,&GFLayerBindingKey);
+    if (binding.active && !binding.applying && binding.backdrop == layer) {
+        if (NSThread.isMainThread && !ignores)
+            binding.originalConfiguration[@"ignoresScreenClip"] = @(ignores);
+        ((void(*)(id,SEL,BOOL))GFOriginalIgnoresScreenClip)(layer,command,YES);
+        return;
+    }
+    ((void(*)(id,SEL,BOOL))GFOriginalIgnoresScreenClip)(layer,command,ignores);
+}
+static void GFSetMarginWidth(CALayer *layer,SEL command,double width) {
+    GFFolderBinding *binding = GFAssociatedBinding(layer,&GFLayerBindingKey);
+    if (binding.active && !binding.applying && binding.backdrop == layer) {
+        if (NSThread.isMainThread && fabs(width) > 0.0001)
+            binding.originalConfiguration[@"marginWidth"] = @(width);
+        ((void(*)(id,SEL,double))GFOriginalMarginWidth)(layer,command,0.0);
+        return;
+    }
+    ((void(*)(id,SEL,double))GFOriginalMarginWidth)(layer,command,width);
+}
+static void GFSetZoom(CALayer *layer,SEL command,double zoom) {
+    GFFolderBinding *binding = GFAssociatedBinding(layer,&GFLayerBindingKey);
+    if (binding.active && !binding.applying && binding.backdrop == layer) {
+        if (NSThread.isMainThread && fabs(zoom) > 0.0001)
+            binding.originalConfiguration[@"zoom"] = @(zoom);
+        ((void(*)(id,SEL,double))GFOriginalZoom)(layer,command,0.0);
+        return;
+    }
+    ((void(*)(id,SEL,double))GFOriginalZoom)(layer,command,zoom);
+}
+static void GFSetAllowsInPlace(CALayer *layer,SEL command,BOOL allows) {
+    GFFolderBinding *binding = GFAssociatedBinding(layer,&GFLayerBindingKey);
+    if (binding.active && !binding.applying && binding.backdrop == layer) {
+        if (NSThread.isMainThread && allows)
+            binding.originalConfiguration[@"allowsInPlaceFiltering"] = @(allows);
+        ((void(*)(id,SEL,BOOL))GFOriginalAllowsInPlace)(layer,command,NO);
+        return;
+    }
+    ((void(*)(id,SEL,BOOL))GFOriginalAllowsInPlace)(layer,command,allows);
+}
 static void GFSetBackgroundColor(CALayer *layer,SEL command,CGColorRef color) {
     GFFolderBinding *binding = GFAssociatedBinding(layer,&GFLayerBindingKey);
     if (binding.active && !binding.applying && binding.backdrop == layer && binding.suppressVisualStyling) {
@@ -382,6 +434,10 @@ static void GFInstallLayerHook(void) {
     GFOriginalFilters = method_setImplementation(local,(IMP)GFSetFilters);
     GFInstallLayerSetter(cls,@selector(setEnabled:),"Bc",(IMP)GFSetEnabled,&GFOriginalEnabled);
     GFInstallLayerSetter(cls,@selector(setScale:),"d",(IMP)GFSetScale,&GFOriginalScale);
+    GFInstallLayerSetter(cls,NSSelectorFromString(@"setIgnoresScreenClip:"),"Bc",(IMP)GFSetIgnoresScreenClip,&GFOriginalIgnoresScreenClip);
+    GFInstallLayerSetter(cls,NSSelectorFromString(@"setMarginWidth:"),"d",(IMP)GFSetMarginWidth,&GFOriginalMarginWidth);
+    GFInstallLayerSetter(cls,NSSelectorFromString(@"setZoom:"),"d",(IMP)GFSetZoom,&GFOriginalZoom);
+    GFInstallLayerSetter(cls,NSSelectorFromString(@"setAllowsInPlaceFiltering:"),"Bc",(IMP)GFSetAllowsInPlace,&GFOriginalAllowsInPlace);
     GFInstallLayerSetter(cls,@selector(setBackgroundColor:),"^",(IMP)GFSetBackgroundColor,&GFOriginalBackgroundColor);
     GFInstallLayerSetter(cls,@selector(setCompositingFilter:),"@",(IMP)GFSetCompositingFilter,&GFOriginalCompositingFilter);
     installed = YES;
@@ -660,7 +716,7 @@ static void GFFrontendDiagnostic(UIView *view,UIView *host,NSString *reason,unsi
     dispatch_async(queue,^{
         static NSMutableArray *events; if (!events) events=[NSMutableArray array];
         [events addObject:event];
-        NSData *data=[NSJSONSerialization dataWithJSONObject:@{@"version":@"0.1.7",@"events":events} options:0 error:nil];
+        NSData *data=[NSJSONSerialization dataWithJSONObject:@{@"version":@"0.1.8",@"events":events} options:0 error:nil];
         [data writeToFile:@"/var/mobile/Library/Accessibility/gf-frontend-state.json" options:NSDataWritingAtomic error:nil];
     });
 }
@@ -898,7 +954,8 @@ typedef struct {
 } GFHooks;
 static GFHooks GFSmall, GFLarge, GFAppLibrary, GFMaterialHooks;
 static IMP GFOriginalSmallCleanup, GFOriginalSmallAppearance;
-static IMP GFOriginalLargeUpdateGlass;
+static IMP GFOriginalSmallBgStyle, GFOriginalSmallRasterization, GFOriginalSmallReuse;
+static IMP GFOriginalLargeUpdateGlass, GFOriginalLargeUpdateEffect;
 static void GFNativeCallback(UIView *s,SEL c,IMP original,UITraitCollection *previous,BOOL trait,BOOL windowOrMaterial) {
     GFFolderBinding *binding=windowOrMaterial?GFAssociatedBinding(s,&GFMaterialBindingKey):nil;
     UIView *owner=windowOrMaterial?binding.owner:s;
@@ -928,7 +985,11 @@ static void GFMaterialWindow(UIView *s,SEL c) { GFNativeCallback(s,c,GFMaterialH
 static void GFMaterialTraits(UIView *s,SEL c,UITraitCollection *p) { GFNativeCallback(s,c,GFMaterialHooks.traits,p,YES,YES); }
 static void GFSmallCleanupHook(UIView *s,SEL c) { GFNativeCallback(s,c,GFOriginalSmallCleanup,nil,NO,NO); }
 static void GFSmallAppearanceHook(UIView *s,SEL c) { GFNativeCallback(s,c,GFOriginalSmallAppearance,nil,NO,NO); }
+static void GFSmallBgStyleHook(UIView *s,SEL c) { GFNativeCallback(s,c,GFOriginalSmallBgStyle,nil,NO,NO); }
+static void GFSmallRasterizationHook(UIView *s,SEL c) { GFNativeCallback(s,c,GFOriginalSmallRasterization,nil,NO,NO); }
+static void GFSmallReuseHook(UIView *s,SEL c) { GFNativeCallback(s,c,GFOriginalSmallReuse,nil,NO,NO); }
 static void GFLargeUpdateGlassHook(UIView *s,SEL c) { GFNativeCallback(s,c,GFOriginalLargeUpdateGlass,nil,NO,NO); }
+static void GFLargeUpdateEffectHook(UIView *s,SEL c) { GFNativeCallback(s,c,GFOriginalLargeUpdateEffect,nil,NO,NO); }
 static void GFInstallOptionalVoid(Class cls,NSString *selectorName,IMP replacement,IMP *originalOut) {
     if (!cls || cls == UIView.class || ![cls isSubclassOfClass:UIView.class] || *originalOut) return;
     SEL selector = NSSelectorFromString(selectorName);
@@ -977,7 +1038,11 @@ static void GFInstallAllHooks(void) {
     GFInstall(&GFAppLibrary,@"SBHLibraryCategoryPodBackgroundView",(IMP)GFAppLibraryLayout,(IMP)GFAppLibraryWindow,(IMP)GFAppLibraryTraits);
     GFInstallOptionalVoid(GFSmall.cls,@"cleanupAfterFloatyFolderCrossfade",(IMP)GFSmallCleanupHook,&GFOriginalSmallCleanup);
     GFInstallOptionalVoid(GFSmall.cls,@"updateBackgroundAppearance",(IMP)GFSmallAppearanceHook,&GFOriginalSmallAppearance);
+    GFInstallOptionalVoid(GFSmall.cls,@"_updateCurrentBackgroundStyle",(IMP)GFSmallBgStyleHook,&GFOriginalSmallBgStyle);
+    GFInstallOptionalVoid(GFSmall.cls,@"_updateRasterization",(IMP)GFSmallRasterizationHook,&GFOriginalSmallRasterization);
+    GFInstallOptionalVoid(GFSmall.cls,@"prepareForReuse",(IMP)GFSmallReuseHook,&GFOriginalSmallReuse);
     GFInstallOptionalVoid(GFLarge.cls,@"updateGlass",(IMP)GFLargeUpdateGlassHook,&GFOriginalLargeUpdateGlass);
+    GFInstallOptionalVoid(GFLarge.cls,@"_updateCurrentEffect",(IMP)GFLargeUpdateEffectHook,&GFOriginalLargeUpdateEffect);
 }
 static void GFScan(UIView *v, NSUInteger *budget) {
     if (!v || !*budget) return;

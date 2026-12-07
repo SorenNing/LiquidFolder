@@ -1,8 +1,12 @@
 # 液态文件夹（LiquidFolder）
 
 独立文件夹背景材质插件。唯一渲染基线：**GlassSwitchDock 0.1.25 / e51729f 优化版**。
-包 ID：`com.ning.glassfolder`；版本 `0.1.7`；Author / Maintainer：`Ning`。
+包 ID：`com.ning.glassfolder`；版本 `0.1.8`；Author / Maintainer：`Ning`。
 源码仓库：`SorenNing/LiquidFolder`。原 Dock 仓库不修改。
+
+## 0.1.8 桌面小文件夹消失与资源库滚动闪烁根治（基于 82 iOS 17.2 头文件 + 0.1.7 真机录屏与日志）
+- **前端 17.2 原生 `CABackdropLayer`/`SpringBoardHome` 精准保护**：按 82 查证的 iOS 17.2 (`21C62`) `CABackdropLayer.h`、`MTMaterialLayer.h`、`SBFolderIconImageView.h` 与 `SBFolderBackgroundView.h`，为目标 backdrop 层设置并保护 `ignoresScreenClip = YES`（防滑动出屏边缘被裁切）、`marginWidth = 0`、`zoom = 0`、`allowsInPlaceFiltering = NO`、`reducesCaptureBitDepth = NO`、`zoomEnabled = NO`，并补挂 `SBFolderIconImageView` 的 `_updateCurrentBackgroundStyle` / `_updateRasterization` / `prepareForReuse` 与 `SBFolderBackgroundView` 的 `_updateCurrentEffect`（停用时完整还原）。
+- **后端只读源图居中裁切 Pass（`src > dst` 零黑块）与非 16px 填充兼容**：针对 0.1.7 真机日志暴露的桌面小文件夹模糊边距 `245×247 → 194×194`、展开缩放 `983×1077 → 887×970` 及反向填充 `194×194 → 245×247` / `488×510 → 510×510`，在 `GFTheseusClearRenderer` 新增 1-tap `EncodeCropPass`（`blurH` `radius=0`，**只读 `sourceTexture` 中心区域、绝不读 `destinationTexture`、无 `blitCommandEncoder`**），同时放行资源库部分滚动裁切（`387×510` / `510×66`）并继续硬拒 `1293×2856` 全屏帧缓冲、`1×192`/`4×192` 退化窄条与 `158×1464 → 245×247` 极端池化错配。
 
 ## 0.1.7 彻底修复 0.1.6 真机录屏暴露的全部严重回归
 针对 0.1.6 真机录屏与 `gf-render-state.json` / `gf-frontend-state.json` 暴露的全屏玻璃边框+黑角、展开大文件夹玻璃消失、App 资源库黑块（如“效率与财务”）/桌面小文件夹灰黑块及滚动裁切伪边，逐项根治：

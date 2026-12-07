@@ -83,6 +83,12 @@ typedef NS_ENUM(NSInteger, UIUserInterfaceStyle) { UIUserInterfaceStyleLight=1, 
 @property NSUInteger filterWrites;
 @property BOOL enabled;
 @property double scale;
+@property BOOL ignoresScreenClip;
+@property double marginWidth;
+@property double zoom;
+@property BOOL allowsInPlaceFiltering;
+@property BOOL reducesCaptureBitDepth;
+@property BOOL zoomEnabled;
 @property(copy) NSString *groupName;
 @property(copy) NSString *groupNamespace;
 @property BOOL layerUsesCoreImageFilters;
@@ -189,6 +195,12 @@ int main(void) { @autoreleasepool {
     layer.enabled=NO; GFRefresh(owner); CHECK(layer.enabled);
     // Scaling to 0.25 mid-transition stays 1.0 while active, and restores 0.25 on disable.
     layer.scale=0.25; CHECK(layer.scale==1.0);
+    // Verified 17.2 properties stay protected while active and restore on disable.
+    CHECK(layer.ignoresScreenClip && fabs(layer.marginWidth)<0.0001 && fabs(layer.zoom)<0.0001 && !layer.allowsInPlaceFiltering);
+    layer.ignoresScreenClip=NO; CHECK(layer.ignoresScreenClip);
+    layer.marginWidth=24.0; CHECK(fabs(layer.marginWidth)<0.0001);
+    layer.zoom=0.05; CHECK(fabs(layer.zoom)<0.0001);
+    layer.allowsInPlaceFiltering=YES; CHECK(!layer.allowsInPlaceFiltering);
     owner.window=nil; GFRefresh(owner);
     CHECK(objc_getAssociatedObject(owner,&GFBindingKey)==binding); CHECK(binding.slot==slot);
     CHECK([Type(layer) isEqual:name]); owner.window=window; GFRefresh(owner);

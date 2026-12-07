@@ -320,6 +320,61 @@ static bool EncodeBlurPass(id<MTLCommandBuffer> commandBuffer,
     return true;
 }
 
+static void CheckinScratchSingle(id<MTLTexture> tex) {
+    if (!tex) return;
+    ScopedUnfairLock guard(&gRenderLock);
+    if (!gTexturePool) return;
+    for (auto &slot : *gTexturePool) {
+        if (slot.texture == tex) {
+            slot.inUse = false;
+            break;
+        }
+    }
+}
+
+// 1-tap centered sub-rectangle crop from sourceTexture (e.g. 245x247 blur-margined
+// capture -> 194x194 exact layer surface). Uses blurH with blurRadius=0 so it works
+// across pixel formats and NEVER reads destinationTexture or uses a blit pass.
+static bool EncodeCropPass(id<MTLCommandBuffer> commandBuffer,
+                           id<MTLRenderPipelineState> pipeline,
+                           id<MTLTexture> srcTex,
+                           id<MTLTexture> dstTex,
+                           NSUInteger srcW,
+                           NSUInteger srcH,
+                           NSUInteger cropW,
+                           NSUInteger cropH) {
+    if (!srcTex || !dstTex || cropW > srcW || cropH > srcH || !srcW || !srcH) return false;
+    MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
+    pass.colorAttachments[0].texture = dstTex;
+    pass.colorAttachments[0].loadAction = MTLLoadActionDontCare;
+    pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+    id<MTLRenderCommandEncoder> enc = [commandBuffer renderCommandEncoderWithDescriptor:pass];
+    if (!enc) return false;
+    float u0 = (float)(srcW - cropW) * 0.5f / (float)srcW;
+    float u1 = 1.0f - u0;
+    float v0 = (float)(srcH - cropH) * 0.5f / (float)srcH;
+    float v1 = 1.0f - v0;
+    const GFTheseusQuadVertex verts[4] = {
+        { { -1.0f, -1.0f }, { u0, v1 } },
+        { {  1.0f, -1.0f }, { u1, v1 } },
+        { { -1.0f,  1.0f }, { u0, v0 } },
+        { {  1.0f,  1.0f }, { u1, v0 } },
+    };
+    GFTheseusBlurParams blurParams;
+    blurParams.texelSize = simd_make_float2(0.0f, 0.0f);
+    blurParams.blurRadius = 0;
+    blurParams.encodedAverage = 1;
+    float unitWeight = 1.0f;
+    [enc setRenderPipelineState:pipeline];
+    [enc setVertexBytes:verts length:sizeof(verts) atIndex:0];
+    [enc setFragmentTexture:srcTex atIndex:0];
+    [enc setFragmentBytes:&blurParams length:sizeof(blurParams) atIndex:0];
+    [enc setFragmentBytes:&unitWeight length:sizeof(unitWeight) atIndex:1];
+    [enc drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4];
+    [enc endEncoding];
+    return true;
+}
+
 } // namespace
 
 void GFTheseusComputeBlurSpec(float pixelsPerPoint,
@@ -512,6 +567,12 @@ BOOL GFTheseusRenderToDestination(id<MTLDevice> device,
         }
     }
 
+    NSUInteger origSrcW = srcW, origSrcH = srcH;
+    if (mapping.cropSource) {
+        srcW = dstW;
+        srcH = dstH;
+    }
+
     // Run Passes 1-4 (low-frequency Gaussian blurs) at half resolution while keeping
     // sourceTexture and Pass 5 (glassRenderFragment rim/refraction) at full native @3x resolution.
     NSUInteger blurW = (srcW >= 64) ? ((srcW + 1) / 2) : srcW;
@@ -529,6 +590,7 @@ BOOL GFTheseusRenderToDestination(id<MTLDevice> device,
     id<MTLTexture> clearTex = nil;
     id<MTLBuffer> detailWeights = nil;
     id<MTLBuffer> coarseWeights = nil;
+    id<MTLTexture> croppedSource = nil;
     id<MTLTexture> scratchA = nil;
     id<MTLTexture> detailTex = nil;
     id<MTLTexture> coarseTex = nil;
@@ -553,6 +615,13 @@ BOOL GFTheseusRenderToDestination(id<MTLDevice> device,
             for (auto &slot : *gTexturePool) if (slot.texture == scratchA) { slot.inUse = false; break; }
             return NO;
         }
+        if (mapping.cropSource) {
+            croppedSource = CheckoutScratchLocked(device, dstW, dstH, scratchFormat);
+            if (!croppedSource) {
+                for (auto &slot : *gTexturePool) if (slot.texture == scratchA) { slot.inUse = false; break; }
+                return NO;
+            }
+        }
         const GFRenderUniformKey uKey{vpW, vpH, radiusPt, pixelsPerPoint, blurPixelsPerPoint,
                                       isDark, continuousCapsule};
         uniforms = gUniformCache.get(uKey, BuildRenderUniformSet);
@@ -562,7 +631,8 @@ BOOL GFTheseusRenderToDestination(id<MTLDevice> device,
         coarseTex = CheckoutScratchLocked(device, blurW, blurH, scratchFormat);
         if (!detailWeights || !coarseWeights || !detailTex || !coarseTex) {
             for (auto &slot : *gTexturePool) {
-                if (slot.texture == scratchA || slot.texture == detailTex || slot.texture == coarseTex) {
+                if (slot.texture == scratchA || slot.texture == detailTex || slot.texture == coarseTex ||
+                    (croppedSource && slot.texture == croppedSource)) {
                     slot.inUse = false;
                 }
             }
@@ -572,7 +642,14 @@ BOOL GFTheseusRenderToDestination(id<MTLDevice> device,
 
     [commandBuffer addCompletedHandler:^(__unused id<MTLCommandBuffer> completed) {
         CheckinScratchTriple(scratchA, detailTex, coarseTex);
+        CheckinScratchSingle(croppedSource);
     }];
+
+    if (croppedSource) {
+        if (!EncodeCropPass(commandBuffer, pipes.blurH, sourceTexture, croppedSource, origSrcW, origSrcH, dstW, dstH))
+            return NO;
+        sourceTexture = croppedSource;
+    }
 
     // Preserve all four passes and their ordering; stop on encoder failure.
     if (!EncodeBlurPass(commandBuffer, pipes.blurV, quadBuffer, sourceTexture, scratchA, detailWeights, uniforms.detailRadius) ||
@@ -594,8 +671,8 @@ BOOL GFTheseusRenderToDestination(id<MTLDevice> device,
     id<MTLRenderCommandEncoder> enc = [commandBuffer renderCommandEncoderWithDescriptor:finalPass];
     if (!enc) return NO;
 
-    double originX = dstW > srcW ? (double)(dstW - srcW) * 0.5 : 0.0;
-    double originY = dstH > srcH ? (double)(dstH - srcH) * 0.5 : 0.0;
+    double originX = (!mapping.cropSource && dstW > srcW) ? (double)(dstW - srcW) * 0.5 : 0.0;
+    double originY = (!mapping.cropSource && dstH > srcH) ? (double)(dstH - srcH) * 0.5 : 0.0;
     MTLViewport viewport = { originX, originY, (double)vpW, (double)vpH, 0.0, 1.0 };
     [enc setViewport:viewport];
 

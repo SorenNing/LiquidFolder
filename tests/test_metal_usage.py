@@ -158,12 +158,20 @@ int main(int argc, const char **argv) {
                 GFFolderPackGeometryState(170.0f, 170.0f, 23.0f, 3.0f, false, false));
             struct RealCase { const char *name; NSUInteger sw, sh, dw, dh; GFFolderGeometryState g; };
             RealCase realCases[] = {
-                {"steady_245x246_small", 245, 246, 245, 246, folder64},
+                {"steady_245x247_small", 245, 247, 245, 247, folder64},
+                {"crop_245x247_to_194x194_small", 245, 247, 194, 194, folder64},
+                {"padded_194x194_to_245x247_small", 194, 194, 245, 247, folder64},
+                {"crop_983x1077_to_887x970_large", 983, 1077, 887, 970, largeFolder},
                 {"close_209x211_large", 209, 211, 209, 211, largeFolder},
                 {"open_679x737_small", 679, 737, 679, 737, folder64},
                 {"steady_510x510_library", 510, 510, 510, 510, libPod},
+                {"padded_488x510_to_510x510_library", 488, 510, 510, 510, libPod},
+                {"scroll_387x510_library", 387, 510, 387, 510, libPod},
+                {"scroll_510x66_library", 510, 66, 510, 66, libPod},
             };
             for (const auto &rc : realCases) {
+                // Destination is RenderTarget-only and zero-initialized: proves EncodeCropPass
+                // samples ONLY sourceTexture and never reads destinationTexture.
                 id<MTLTexture> s = makeTex(rc.sw, rc.sh, MTLTextureUsageShaderRead, 0xff2060a0);
                 id<MTLTexture> d = makeTex(rc.dw, rc.dh, MTLTextureUsageRenderTarget, 0);
                 CHECK(s != nil && d != nil);
@@ -181,11 +189,12 @@ int main(int argc, const char **argv) {
                 CHECK(out[(rc.dh / 2) * rc.dw + rc.dw / 2] != 0);
                 printf("PASS real Metal device-log case: %s\n", rc.name);
             }
-            // Negative controls: mismatched pooled surfaces, edge crops, 1px slivers,
+            // Negative controls: wildly mismatched pooled surfaces, thin slivers,
             // and full-screen framebuffers (including expanded folder -> 1293x2856) must be rejected.
             RealCase rejectCases[] = {
-                {"reject_pooled_245x247_to_194x194", 245, 247, 194, 194, folder64},
-                {"reject_library_edge_crop_64x512", 64, 512, 64, 512, libPod},
+                {"reject_pooled_158x1464_to_245x247", 158, 1464, 245, 247, folder64},
+                {"reject_pooled_387x423_to_245x247", 387, 423, 245, 247, folder64},
+                {"reject_thin_sliver_510x10", 510, 10, 510, 10, libPod},
                 {"reject_1px_sliver", 1, 192, 1, 192, folder64},
                 {"reject_fullscreen_small", 192, 192, 1179, 2556, folder64},
                 {"reject_fullscreen_expanded_mismatch", 992, 1088, 1293, 2856, largeFolder},

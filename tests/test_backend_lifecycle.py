@@ -380,12 +380,22 @@ static void GFUnknownUsageAndResourceTiming() {
         fixture.run();
         CHECK(gRenderCalls == before && gStopCalls == stops);
     }
-    // Mismatched pooled surfaces (245x247 -> 194x194 / 64x224) must NEVER blit destination as source.
+    // Blur-margined small folder (245x247 -> 194x194) and expanded zoom (983x1077 -> 887x970)
+    // must render via centered source-only crop (never reading destinationTexture).
     {
         fixture.restore();
         fixture.source->testWidth = 245; fixture.source->testHeight = 247;
         fixture.destination->testWidth = 194; fixture.destination->testHeight = 194;
-        fixture.destination->testUsage = MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget;
+        fixture.destination->testUsage = MTLTextureUsageRenderTarget; // proves destination is NEVER read
+        before = gRenderCalls;
+        fixture.run();
+        CHECK(gRenderCalls == before + 1);
+    }
+    // Wildly mismatched pooled surface (158x1464 -> 245x247) MUST be rejected.
+    {
+        fixture.restore();
+        fixture.source->testWidth = 158; fixture.source->testHeight = 1464;
+        fixture.destination->testWidth = 245; fixture.destination->testHeight = 247;
         before = gRenderCalls;
         fixture.run();
         CHECK(gRenderCalls == before);
@@ -406,16 +416,16 @@ static void GFUnknownUsageAndResourceTiming() {
         fixture.run();
         CHECK(gRenderCalls == before);
     }
-    // App Library edge crop (64x512) must be rejected so no fake rim cuts across scrolled pods.
+    // App Library partial scroll crop (387x510, 510x66) renders smoothly without blinking out.
     {
         fixture.restore();
         gPacked[3] = GFFolderPackGeometryState(170.0f, 170.0f, 23.0f, 3, false, false);
         gChanged[3] = true;
-        fixture.source->testWidth = fixture.destination->testWidth = 64;
-        fixture.source->testHeight = fixture.destination->testHeight = 512;
+        fixture.source->testWidth = fixture.destination->testWidth = 387;
+        fixture.source->testHeight = fixture.destination->testHeight = 510;
         before = gRenderCalls;
         fixture.run();
-        CHECK(gRenderCalls == before);
+        CHECK(gRenderCalls == before + 1);
     }
     // Real device folder closing zoom (209x211 for 330.6875x362.6875@3) and opening zoom (959x1051 for 64x64@3).
     {
@@ -659,56 +669,68 @@ int main() {
     auto libraryPod = geometry(170,170,23.0f,3);
     auto one = geometry(1,192,0.5f,1);
     auto four = geometry(4,192,1.5f,1);
-    struct Case { const char *name; uint64_t sw,sh,dw,dh; GFFolderGeometryState g; GFTheseusSurfaceStatus want; };
+    struct Case { const char *name; uint64_t sw,sh,dw,dh; GFFolderGeometryState g; GFTheseusSurfaceStatus want; bool wantCrop; };
     Case cases[] = {
-        {"full",192,192,192,192,full,GFTheseusSurfaceLocal},
-        {"steady_194x194",194,194,194,194,full,GFTheseusSurfaceLocal},
-        {"steady_245x246_rounding",245,246,245,246,full,GFTheseusSurfaceLocal},
-        {"steady_library_510x510",510,510,510,510,libraryPod,GFTheseusSurfaceLocal},
-        {"steady_expanded_992x1088",992,1088,992,1088,expandedReal,GFTheseusSurfaceLocal},
-        {"padded_dst_16px",192,192,224,192,full,GFTheseusSurfaceLocal},
-        {"closing_zoom_scale",150,150,150,150,expanded,GFTheseusSurfaceLocal},
-        {"deep_closing_zoom",93,93,93,93,expanded,GFTheseusSurfaceLocal},
-        {"device_open_206x208_small",206,208,206,208,full,GFTheseusSurfaceLocal},
-        {"device_open_209x211_large",209,211,209,211,expandedReal,GFTheseusSurfaceLocal},
-        {"device_open_zoom_679x737_small",679,737,679,737,full,GFTheseusSurfaceLocal},
-        {"device_open_zoom_959x1051_small",959,1051,959,1051,full,GFTheseusSurfaceLocal},
-        {"local_1px",1,192,1,192,one,GFTheseusSurfaceLocal},
-        {"local_4px",4,192,4,192,four,GFTheseusSurfaceLocal},
-        // Negative controls (0.1.6 video bugs): mismatched pooled surfaces, full-screen
-        // framebuffers (including expanded folder 1293x2856!), and edge-cropped strips.
-        {"reject_pooled_245x247_to_194x194",245,247,194,194,full,GFTheseusSurfaceNeedsRegion},
-        {"reject_pooled_245x247_to_64x224",245,247,64,224,full,GFTheseusSurfaceNeedsRegion},
-        {"reject_pooled_188x1464_to_245x247",188,1464,245,247,full,GFTheseusSurfaceNeedsRegion},
-        {"reject_pooled_1250x705_to_1095x769",1250,705,1095,769,full,GFTheseusSurfaceNeedsRegion},
-        {"reject_fullscreen_expanded_mismatch",992,1088,1293,2856,expandedReal,GFTheseusSurfaceNeedsRegion},
-        {"reject_fullscreen_expanded_same",1293,2856,1293,2856,expandedReal,GFTheseusSurfaceNeedsRegion},
-        {"reject_fullscreen_library",421,512,1293,2856,libraryPod,GFTheseusSurfaceNeedsRegion},
-        {"reject_library_edge_crop_64x512",64,512,64,512,libraryPod,GFTheseusSurfaceNeedsRegion},
-        {"reject_library_edge_crop_510x10",510,10,510,10,libraryPod,GFTheseusSurfaceNeedsRegion},
-        {"reject_device_1px_sliver",1,192,1,192,full,GFTheseusSurfaceNeedsRegion},
-        {"reject_device_4px_sliver",4,192,4,192,full,GFTheseusSurfaceNeedsRegion},
-        {"reject_unrelated_shape_128x100",128,100,128,100,full,GFTheseusSurfaceNeedsRegion},
-        {"reject_oversized_fullscreen_small",192,192,1179,2556,full,GFTheseusSurfaceNeedsRegion},
-        {"reject_oversized_1024_dst",192,192,1024,192,full,GFTheseusSurfaceNeedsRegion},
-        {"reject_unknown_uniform_downscale",1,1,1,1,full,GFTheseusSurfaceNeedsRegion},
-        {"zero_source",0,192,192,192,full,GFTheseusSurfaceInvalid},
-        {"zero_destination",192,192,192,0,full,GFTheseusSurfaceInvalid},
-        {"overflow",UINT64_MAX,192,UINT64_MAX,192,full,GFTheseusSurfaceInvalid}
+        {"full",192,192,192,192,full,GFTheseusSurfaceLocal,false},
+        {"steady_194x194",194,194,194,194,full,GFTheseusSurfaceLocal,false},
+        {"steady_245x247",245,247,245,247,full,GFTheseusSurfaceLocal,false},
+        {"steady_library_510x510",510,510,510,510,libraryPod,GFTheseusSurfaceLocal,false},
+        {"steady_expanded_992x1088",992,1088,992,1088,expandedReal,GFTheseusSurfaceLocal,false},
+        {"padded_dst_16px",192,192,224,192,full,GFTheseusSurfaceLocal,false},
+        {"device_small_padded_194_to_245x247",194,194,245,247,full,GFTheseusSurfaceLocal,false},
+        {"device_library_padded_488_to_510",488,510,510,510,libraryPod,GFTheseusSurfaceLocal,false},
+        // 0.1.7 real device blur-margin cases: source > destination -> centered source-only crop!
+        {"device_small_crop_245x247_to_194x194",245,247,194,194,full,GFTheseusSurfaceLocal,true},
+        {"device_small_crop_146x192_to_128x192",146,192,128,192,full,GFTheseusSurfaceLocal,true},
+        {"device_expanded_crop_983x1077_to_887x970",983,1077,887,970,expandedReal,GFTheseusSurfaceLocal,true},
+        // Open/close zoom & App Library partial scroll frames:
+        {"closing_zoom_scale",150,150,150,150,expanded,GFTheseusSurfaceLocal,false},
+        {"deep_closing_zoom",93,93,93,93,expanded,GFTheseusSurfaceLocal,false},
+        {"device_open_206x208_small",206,208,206,208,full,GFTheseusSurfaceLocal,false},
+        {"device_open_209x211_large",209,211,209,211,expandedReal,GFTheseusSurfaceLocal,false},
+        {"device_open_zoom_679x737_small",679,737,679,737,full,GFTheseusSurfaceLocal,false},
+        {"device_open_zoom_959x1051_small",959,1051,959,1051,full,GFTheseusSurfaceLocal,false},
+        {"device_library_scroll_387x510",387,510,387,510,libraryPod,GFTheseusSurfaceLocal,false},
+        {"device_library_scroll_285x423",285,423,285,423,libraryPod,GFTheseusSurfaceLocal,false},
+        {"device_library_scroll_510x66",510,66,510,66,libraryPod,GFTheseusSurfaceLocal,false},
+        {"device_library_scroll_512x64",512,64,512,64,libraryPod,GFTheseusSurfaceLocal,false},
+        {"local_1px",1,192,1,192,one,GFTheseusSurfaceLocal,false},
+        {"local_4px",4,192,4,192,four,GFTheseusSurfaceLocal,false},
+        // Negative controls: wildly mismatched pooled surfaces, full-screen framebuffers
+        // (including expanded folder 1293x2856!), and degenerate 1px/4px/10px slivers.
+        {"reject_pooled_245x247_to_64x224",245,247,64,224,full,GFTheseusSurfaceNeedsRegion,false},
+        {"reject_pooled_158x1464_to_245x247",158,1464,245,247,full,GFTheseusSurfaceNeedsRegion,false},
+        {"reject_pooled_387x423_to_245x247",387,423,245,247,full,GFTheseusSurfaceNeedsRegion,false},
+        {"reject_pooled_1250x705_to_1095x769",1250,705,1095,769,full,GFTheseusSurfaceNeedsRegion,false},
+        {"reject_fullscreen_expanded_mismatch",992,1088,1293,2856,expandedReal,GFTheseusSurfaceNeedsRegion,false},
+        {"reject_fullscreen_expanded_same",1293,2856,1293,2856,expandedReal,GFTheseusSurfaceNeedsRegion,false},
+        {"reject_fullscreen_library",421,512,1293,2856,libraryPod,GFTheseusSurfaceNeedsRegion,false},
+        {"reject_library_thin_sliver_510x10",510,10,510,10,libraryPod,GFTheseusSurfaceNeedsRegion,false},
+        {"reject_device_1px_sliver",1,192,1,192,full,GFTheseusSurfaceNeedsRegion,false},
+        {"reject_device_4px_sliver",4,192,4,192,full,GFTheseusSurfaceNeedsRegion,false},
+        {"reject_oversized_fullscreen_small",192,192,1179,2556,full,GFTheseusSurfaceNeedsRegion,false},
+        {"reject_oversized_1024_dst",192,192,1024,192,full,GFTheseusSurfaceNeedsRegion,false},
+        {"reject_unknown_uniform_downscale",1,1,1,1,full,GFTheseusSurfaceNeedsRegion,false},
+        {"zero_source",0,192,192,192,full,GFTheseusSurfaceInvalid,false},
+        {"zero_destination",192,192,192,0,full,GFTheseusSurfaceInvalid,false},
+        {"overflow",UINT64_MAX,192,UINT64_MAX,192,full,GFTheseusSurfaceInvalid,false}
     };
     for (auto &test : cases) {
-        GFTheseusSurfaceMapping m{99,99,99};
+        GFTheseusSurfaceMapping m{99,99,99,true};
         auto got = GFTheseusResolveSurface(test.sw,test.sh,test.dw,test.dh,&test.g,&m);
         CHECK(got==test.want);
         if (got==GFTheseusSurfaceLocal) {
-            CHECK(m.widthPx==(float)test.sw && m.heightPx==(float)test.sh);
+            CHECK(m.cropSource==test.wantCrop);
+            float expW = test.wantCrop ? (float)test.dw : (float)test.sw;
+            float expH = test.wantCrop ? (float)test.dh : (float)test.sh;
+            CHECK(m.widthPx==expW && m.heightPx==expH);
             GFTheseusGlassParams p;
             GFTheseusBuildClearParams(m.widthPx,m.heightPx,test.g.cornerRadiusPt,
                                      m.pixelsPerPoint,false,false,true,&p);
             float expectedScale = fminf(fmaxf(m.pixelsPerPoint, 0.5f), 4.0f);
-            float expectedShortPt = fminf((float)test.sw, (float)test.sh) / expectedScale;
+            float expectedShortPt = fminf(expW, expH) / expectedScale;
             float expectedRadius = fminf(fmaxf(test.g.cornerRadiusPt, 0.01f), expectedShortPt * 0.5f);
-            CHECK(p.viewSize.x==(float)test.sw && p.viewSize.y==(float)test.sh);
+            CHECK(p.viewSize.x==expW && p.viewSize.y==expH);
             CHECK(p.glassScale.x==expectedScale);
             CHECK(fabsf(p.cornerRadius + expectedRadius*expectedScale)<0.0001f);
             CHECK(isfinite(p.glassBlurSigma.x) && p.glassBlurSigma.x>0);
@@ -718,8 +740,8 @@ int main() {
             float weights[33]; GFTheseusComputeGaussianWeights(dr,ds,weights);
             float sum=weights[0]; for(int i=1;i<=dr;++i) sum+=2*weights[i];
             CHECK(fabsf(sum-1)<0.00001f);
-        } else CHECK(m.widthPx==0 && m.heightPx==0 && m.pixelsPerPoint==0);
-        printf("PASS CPU production surface: %s status=%d\n",test.name,(int)got);
+        } else CHECK(m.widthPx==0 && m.heightPx==0 && m.pixelsPerPoint==0 && !m.cropSource);
+        printf("PASS CPU production surface: %s status=%d crop=%d\n",test.name,(int)got,(int)m.cropSource);
     }
     auto bad=full; bad.widthPt=NAN;
     CHECK(GFTheseusResolveSurface(192,192,192,192,&bad,nullptr)==GFTheseusSurfaceInvalid);
@@ -837,7 +859,7 @@ class BackendLifecycle(unittest.TestCase):
                      "source-usage", "destination-usage", "stop-encoder-unavailable"):
             self.assertIn('"' + name + '"', backend)
         self.assertNotIn('"texture-compatibility"', backend)
-        self.assertIn('@"version": @"0.1.7"', backend)
+        self.assertIn('@"version": @"0.1.8"', backend)
         self.assertIn("recorded[GF_FOLDER_MAX_SLOTS]", backend)
         self.assertIn("count < limit", backend)
         self.assertIn("? 8 : 64", backend)
