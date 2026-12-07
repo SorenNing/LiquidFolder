@@ -44,7 +44,7 @@ int main() {
        float a=current::gfFolderPlatterShadeAlpha(d,n[0],n[1],dark);
        require(std::abs(a-expected)<1e-7f,"four-direction band strength");
        float opacity=clamp(current::gfFolderEdgeAmplitude(a),0.0f,1.0f);
-       require(std::abs(opacity-clamp(expected*2.88f,0.0f,1.0f))<1e-7f,
+       require(std::abs(opacity-clamp(expected*1.728f,0.0f,1.0f))<1e-7f,
                "single unchanged gain and clamp");
      }
      float oldCap=legacy::gfFolderPlatterShadeAlpha(d,0,1,dark);
@@ -103,7 +103,7 @@ int main() {
  }
  std::printf("SHADE_DISTRIBUTION_OK checks=%d angular_normals=720 themes=2 legacy_rejected=%d\n",
              checks,rejected);
- std::puts("BAND_ALPHA light=0.35,0.17 dark=0.70,0.34 four_directions=equal gain=2.88");
+ std::puts("BAND_ALPHA light=0.35,0.17 dark=0.70,0.34 four_directions=equal gain=1.728");
  return 0;
 }
 '''

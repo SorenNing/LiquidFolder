@@ -16,13 +16,22 @@ static bool GFUsedSlots[GF_FOLDER_MAX_SLOTS] = {};
 // ABI and keys are taken verbatim from the pinned 0.1.25 source.
 static char GFBindingKey, GFLifecycleKey, GFMaterialBindingKey, GFLayerBindingKey;
 @class GFFolderBinding;
+@class GFFolderLifecycle;
+@class GFSmallBackdropView;
 static Class GFMaterialClass(void);
 static Class GFBackdropLayerClass(void);
 static Class GFFilterClass(void);
+static Class GFSmallFolderClass(void);
+static Class GFAdditionalItemsIndicatorClass(void);
 static Class GFLibraryPodClass(void);
 static SEL GFTypeSelector(void);
 static SEL GFFilterWithTypeSelector(void);
+static BOOL GFIsSmallFolderView(UIView *view);
 static BOOL GFIsLibraryView(UIView *view);
+static BOOL GFSignature(Method method, unsigned count);
+static CGFloat GFSmallFolderRadius(UIView *view, UIView *material, GFFolderLifecycle *lifecycle);
+static UIView *GFEnsureSmallFolderBackdrop(UIView *view, GFFolderLifecycle *lifecycle);
+static void GFRestoreSmallFolderBackdrop(UIView *view, GFFolderLifecycle *lifecycle);
 static void GFRefresh(UIView *view);
 static void GFRestore(GFFolderBinding *binding);
 static void GFTickAll(void);
@@ -56,6 +65,16 @@ static Class GFFilterClass(void) {
     dispatch_once(&once, ^{ cls = NSClassFromString(@"CAFilter"); });
     return cls;
 }
+static Class GFSmallFolderClass(void) {
+    static Class cls; static dispatch_once_t once;
+    dispatch_once(&once, ^{ cls = NSClassFromString(@"SBFolderIconImageView"); });
+    return cls;
+}
+static Class GFAdditionalItemsIndicatorClass(void) {
+    static Class cls; static dispatch_once_t once;
+    dispatch_once(&once, ^{ cls = NSClassFromString(@"SBHLibraryAdditionalItemsIndicatorIconImageView"); });
+    return cls;
+}
 static Class GFLibraryPodClass(void) {
     static Class cls; static dispatch_once_t once;
     dispatch_once(&once, ^{ cls = NSClassFromString(@"SBHLibraryCategoryPodBackgroundView"); });
@@ -71,10 +90,26 @@ static SEL GFFilterWithTypeSelector(void) {
     dispatch_once(&once, ^{ sel = NSSelectorFromString(@"filterWithType:"); });
     return sel;
 }
+static BOOL GFIsSmallFolderView(UIView *view) {
+    Class smallCls = GFSmallFolderClass();
+    if (!view || !smallCls || ![view isKindOfClass:smallCls]) return NO;
+    Class indicatorCls = GFAdditionalItemsIndicatorClass();
+    if (indicatorCls && [view isKindOfClass:indicatorCls]) return NO;
+    return YES;
+}
 static BOOL GFIsLibraryView(UIView *view) {
     Class library = GFLibraryPodClass();
     return view && library && [view isKindOfClass:library];
 }
+
+// Pure CABackdropLayer background view installed via SBFolderIconImageView's
+// native setBackgroundView: API so Home Screen small folders are completely free
+// of MTMaterialView's shared groupName merging (1487x567 / 325x701).
+@interface GFSmallBackdropView : UIView
+@end
+@implementation GFSmallBackdropView
++ (Class)layerClass { return GFBackdropLayerClass() ?: CALayer.class; }
+@end
 
 @interface GFFolderBinding : NSObject
 @property(nonatomic) uint32_t slot;
@@ -118,14 +153,15 @@ static NSArray<NSString *> *GFConfigurationKeys(void) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         keys = @[@"scale",@"enabled",@"groupName",@"groupNamespace",
-                 @"layerUsesCoreImageFilters",@"windowServerAware",
-                 @"ignoresScreenClip",@"marginWidth",@"zoom",
-                 @"allowsInPlaceFiltering",@"reducesCaptureBitDepth",@"zoomEnabled"];
+                 @"usesGlobalGroupNamespace",@"layerUsesCoreImageFilters",
+                 @"windowServerAware",@"ignoresScreenClip",@"marginWidth",
+                 @"zoom",@"allowsInPlaceFiltering",@"reducesCaptureBitDepth",
+                 @"zoomEnabled"];
     });
     return keys;
 }
 static NSMutableDictionary<NSString *,id> *GFCopyConfiguration(CALayer *layer) {
-    NSMutableDictionary<NSString *,id> *out = [NSMutableDictionary dictionaryWithCapacity:12];
+    NSMutableDictionary<NSString *,id> *out = [NSMutableDictionary dictionaryWithCapacity:13];
     for (NSString *key in GFConfigurationKeys()) {
         @try { out[key] = [layer valueForKey:key] ?: NSNull.null; }
         @catch (__unused NSException *exception) {}
@@ -196,6 +232,7 @@ static void GFSetIfChanged(CALayer *layer,NSString *key,id value) {
 }
 static IMP GFOriginalFilters, GFOriginalEnabled, GFOriginalScale;
 static IMP GFOriginalIgnoresScreenClip, GFOriginalMarginWidth, GFOriginalZoom, GFOriginalAllowsInPlace;
+static IMP GFOriginalGroupName, GFOriginalGroupNamespace, GFOriginalUsesGlobalGroupNamespace;
 static IMP GFOriginalBackgroundColor, GFOriginalCompositingFilter;
 static void GFApplyVisualStylingSuppression(GFFolderBinding *binding,CALayer *layer) {
     if (!binding || !binding.suppressVisualStyling || !layer) return;
@@ -221,14 +258,21 @@ static BOOL GFApply(GFFolderBinding *binding,NSString *name,BOOL probe) {
     CALayer *layer = binding.backdrop;
     if (!layer || binding.applying || !name) return NO;
     // Steady-state fast-path: skip CATransaction and KVC queries when active
-    // filter identity, probe mode, and styling suppression are already intact.
+    // filter identity, styling suppression, and isolated groupName are intact.
     if (binding.active && !binding.needsConfigSync && binding.probe == probe &&
         binding.cachedFilter && [binding.filterName isEqualToString:name]) {
         NSArray *existingFilters = layer.filters;
         BOOL filterIntact = existingFilters.count == 1 && existingFilters.firstObject == binding.cachedFilter;
         BOOL stylingIntact = !binding.suppressVisualStyling ||
             (layer.backgroundColor == NULL && layer.compositingFilter == nil);
-        if (filterIntact && stylingIntact) return YES;
+        BOOL groupIntact = YES;
+        @try {
+            id currentGroup = [layer valueForKey:@"groupName"];
+            groupIntact = [currentGroup isKindOfClass:NSString.class] &&
+                [currentGroup isEqualToString:binding.groupName];
+        } @catch (__unused NSException *exception) {}
+        if (filterIntact && stylingIntact && groupIntact) return YES;
+        if (!groupIntact) binding.needsConfigSync = YES;
     }
     binding.applying = YES;
     BOOL success = NO;
@@ -241,13 +285,14 @@ static BOOL GFApply(GFFolderBinding *binding,NSString *name,BOOL probe) {
             GFSetIfChanged(layer,@"scale",@1);
             // Verified iOS 17.2 CABackdropLayer/MTMaterialLayer properties: prevent
             // screen-edge clipping (387x510/510x66), blur margin expansion (245x247),
-            // material zoom, and in-place full-screen filtering.
+            // material zoom, shared group merging (1487x567), and in-place filtering.
             GFSetIfChanged(layer,@"ignoresScreenClip",@YES);
             GFSetIfChanged(layer,@"marginWidth",@0);
             GFSetIfChanged(layer,@"zoom",@0);
             GFSetIfChanged(layer,@"allowsInPlaceFiltering",@NO);
             GFSetIfChanged(layer,@"reducesCaptureBitDepth",@NO);
             GFSetIfChanged(layer,@"zoomEnabled",@NO);
+            GFSetIfChanged(layer,@"usesGlobalGroupNamespace",@NO);
             GFSetIfChanged(layer,@"layerUsesCoreImageFilters",@NO);
             GFSetIfChanged(layer,@"windowServerAware",@NO);
             GFSetIfChanged(layer,@"groupName",binding.groupName);
@@ -383,6 +428,36 @@ static void GFSetAllowsInPlace(CALayer *layer,SEL command,BOOL allows) {
     }
     ((void(*)(id,SEL,BOOL))GFOriginalAllowsInPlace)(layer,command,allows);
 }
+static void GFSetGroupName(CALayer *layer,SEL command,NSString *groupName) {
+    GFFolderBinding *binding = GFAssociatedBinding(layer,&GFLayerBindingKey);
+    if (binding.active && !binding.applying && binding.backdrop == layer && binding.groupName) {
+        if (NSThread.isMainThread && (!groupName || ![groupName isEqualToString:binding.groupName]))
+            binding.originalConfiguration[@"groupName"] = groupName ? [groupName copy] : NSNull.null;
+        ((void(*)(id,SEL,id))GFOriginalGroupName)(layer,command,binding.groupName);
+        return;
+    }
+    ((void(*)(id,SEL,id))GFOriginalGroupName)(layer,command,groupName);
+}
+static void GFSetGroupNamespace(CALayer *layer,SEL command,NSString *ns) {
+    GFFolderBinding *binding = GFAssociatedBinding(layer,&GFLayerBindingKey);
+    if (binding.active && !binding.applying && binding.backdrop == layer) {
+        if (NSThread.isMainThread && (!ns || ![ns isEqualToString:@"com.ning.glassfolder.glass"]))
+            binding.originalConfiguration[@"groupNamespace"] = ns ? [ns copy] : NSNull.null;
+        ((void(*)(id,SEL,id))GFOriginalGroupNamespace)(layer,command,@"com.ning.glassfolder.glass");
+        return;
+    }
+    ((void(*)(id,SEL,id))GFOriginalGroupNamespace)(layer,command,ns);
+}
+static void GFSetUsesGlobalGroupNamespace(CALayer *layer,SEL command,BOOL usesGlobal) {
+    GFFolderBinding *binding = GFAssociatedBinding(layer,&GFLayerBindingKey);
+    if (binding.active && !binding.applying && binding.backdrop == layer) {
+        if (NSThread.isMainThread && usesGlobal)
+            binding.originalConfiguration[@"usesGlobalGroupNamespace"] = @(usesGlobal);
+        ((void(*)(id,SEL,BOOL))GFOriginalUsesGlobalGroupNamespace)(layer,command,NO);
+        return;
+    }
+    ((void(*)(id,SEL,BOOL))GFOriginalUsesGlobalGroupNamespace)(layer,command,usesGlobal);
+}
 static void GFSetBackgroundColor(CALayer *layer,SEL command,CGColorRef color) {
     GFFolderBinding *binding = GFAssociatedBinding(layer,&GFLayerBindingKey);
     if (binding.active && !binding.applying && binding.backdrop == layer && binding.suppressVisualStyling) {
@@ -438,6 +513,9 @@ static void GFInstallLayerHook(void) {
     GFInstallLayerSetter(cls,NSSelectorFromString(@"setMarginWidth:"),"d",(IMP)GFSetMarginWidth,&GFOriginalMarginWidth);
     GFInstallLayerSetter(cls,NSSelectorFromString(@"setZoom:"),"d",(IMP)GFSetZoom,&GFOriginalZoom);
     GFInstallLayerSetter(cls,NSSelectorFromString(@"setAllowsInPlaceFiltering:"),"Bc",(IMP)GFSetAllowsInPlace,&GFOriginalAllowsInPlace);
+    GFInstallLayerSetter(cls,NSSelectorFromString(@"setGroupName:"),"@",(IMP)GFSetGroupName,&GFOriginalGroupName);
+    GFInstallLayerSetter(cls,NSSelectorFromString(@"setGroupNamespace:"),"@",(IMP)GFSetGroupNamespace,&GFOriginalGroupNamespace);
+    GFInstallLayerSetter(cls,NSSelectorFromString(@"setUsesGlobalGroupNamespace:"),"Bc",(IMP)GFSetUsesGlobalGroupNamespace,&GFOriginalUsesGlobalGroupNamespace);
     GFInstallLayerSetter(cls,@selector(setBackgroundColor:),"^",(IMP)GFSetBackgroundColor,&GFOriginalBackgroundColor);
     GFInstallLayerSetter(cls,@selector(setCompositingFilter:),"@",(IMP)GFSetCompositingFilter,&GFOriginalCompositingFilter);
     installed = YES;
@@ -461,6 +539,8 @@ static void GFInstallLayerHook(void) {
 @property(nonatomic,strong) CALayer *shadowBaseline;
 @property(nonatomic) CGRect shadowRect;
 @property(nonatomic) CGFloat shadowCorner;
+@property(nonatomic,strong) GFSmallBackdropView *ownedSmallBackdropView;
+@property(nonatomic) CGFloat savedSmallCornerRadius;
 @end
 @implementation GFFolderLifecycle
 @end
@@ -601,11 +681,135 @@ static CALayer *GFNativeBackdrop(UIView *material) {
     }
     return found;
 }
-// Desktop folders keep the strict direct-MTMaterialView selection. App Library
-// owns a dedicated background view instead: its backing layer (upgraded via
-// +layerClass), or a descendant layer, is the backdrop without a child MTMaterialView.
+static CGFloat GFSmallFolderRadius(UIView *view, UIView *material, GFFolderLifecycle *lifecycle) {
+    CGFloat radius = 0;
+    if (material) radius = GFNativeRadius(view, material);
+    if (radius <= 0 && view) {
+        SEL radSel = NSSelectorFromString(@"continuousCornerRadius");
+        Method m = class_getInstanceMethod(view.class, radSel);
+        if (m && method_getNumberOfArguments(m) == 2) {
+            char rtype[32]; method_getReturnType(m, rtype, sizeof(rtype));
+            if (rtype[0] == 'd') {
+                double r = ((double(*)(id,SEL))objc_msgSend)(view, radSel);
+                if (isfinite(r) && r > 0) radius = (CGFloat)r;
+            }
+        }
+    }
+    if (radius <= 0 && lifecycle && lifecycle.savedSmallCornerRadius > 0)
+        radius = lifecycle.savedSmallCornerRadius;
+    if (radius > 0 && lifecycle) lifecycle.savedSmallCornerRadius = radius;
+    return radius;
+}
+static UIView *GFEnsureSmallFolderBackdrop(UIView *view, GFFolderLifecycle *lifecycle) {
+    if (!GFIsSmallFolderView(view) || !lifecycle) return nil;
+    SEL bgGet = NSSelectorFromString(@"backgroundView");
+    SEL bgSet = NSSelectorFromString(@"setBackgroundView:");
+    Method getM = class_getInstanceMethod(view.class, bgGet);
+    Method setM = class_getInstanceMethod(view.class, bgSet);
+    if (!getM || !setM || !GFSignature(setM, 3) || method_getNumberOfArguments(getM) != 2)
+        return GFMaterial(view);
+    char rtype[32]; method_getReturnType(getM, rtype, sizeof(rtype));
+    if (rtype[0] != '@') return GFMaterial(view);
+    UIView *currentBg = ((id(*)(id,SEL))objc_msgSend)(view, bgGet);
+    if ([currentBg isKindOfClass:GFSmallBackdropView.class]) {
+        CGFloat r = GFSmallFolderRadius(view, nil, lifecycle);
+        if (r > 0 && fabs(currentBg.layer.cornerRadius - r) > 0.01) currentBg.layer.cornerRadius = r;
+        if (!currentBg.layer.masksToBounds) currentBg.layer.masksToBounds = YES;
+        if (![currentBg.layer.cornerCurve isEqualToString:kCACornerCurveContinuous])
+            currentBg.layer.cornerCurve = kCACornerCurveContinuous;
+        if (CGRectIsEmpty(currentBg.bounds) && !CGRectIsEmpty(view.bounds)) {
+#ifndef GF_FRONTEND_TEST
+            currentBg.frame = view.bounds;
+#else
+            currentBg.bounds = view.bounds;
+            currentBg.layer.bounds = view.bounds;
+#endif
+        }
+        return currentBg;
+    }
+    Class matCls = GFMaterialClass();
+    if (!matCls || !currentBg || ![currentBg isKindOfClass:matCls]) {
+        // Not a standard MTMaterialView folder background (e.g. Reduce Transparency
+        // solid view or indicator without background): leave untouched.
+        return nil;
+    }
+    CGFloat nativeRadius = GFSmallFolderRadius(view, currentBg, lifecycle);
+    GFSmallBackdropView *pure = lifecycle.ownedSmallBackdropView;
+    if (!pure) {
+        pure = [GFSmallBackdropView new];
+#ifndef GF_FRONTEND_TEST
+        pure.userInteractionEnabled = NO;
+        pure.opaque = NO;
+        pure.backgroundColor = nil;
+        pure.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+#endif
+        pure.clipsToBounds = YES;
+        pure.layer.masksToBounds = YES;
+        pure.layer.cornerCurve = kCACornerCurveContinuous;
+        lifecycle.ownedSmallBackdropView = pure;
+    }
+    CGRect targetBounds = !CGRectIsEmpty(currentBg.bounds) ? currentBg.bounds : view.bounds;
+    if (!CGRectIsEmpty(targetBounds)) {
+#ifndef GF_FRONTEND_TEST
+        pure.frame = targetBounds;
+#else
+        pure.bounds = targetBounds;
+        pure.layer.bounds = targetBounds;
+#endif
+    }
+    if (nativeRadius > 0) pure.layer.cornerRadius = nativeRadius;
+    ++lifecycle.nativeDepth;
+    @try { ((void(*)(id,SEL,id))objc_msgSend)(view, bgSet, pure); }
+    @finally { --lifecycle.nativeDepth; }
+    UIView *after = ((id(*)(id,SEL))objc_msgSend)(view, bgGet);
+    if (after == pure) {
+        if (nativeRadius > 0 && fabs(pure.layer.cornerRadius - nativeRadius) > 0.01)
+            pure.layer.cornerRadius = nativeRadius;
+        if (!pure.layer.masksToBounds) pure.layer.masksToBounds = YES;
+        if (![pure.layer.cornerCurve isEqualToString:kCACornerCurveContinuous])
+            pure.layer.cornerCurve = kCACornerCurveContinuous;
+        if (CGRectIsEmpty(pure.layer.bounds) && !CGRectIsEmpty(targetBounds)) {
+#ifndef GF_FRONTEND_TEST
+            pure.frame = targetBounds;
+#else
+            pure.bounds = targetBounds;
+            pure.layer.bounds = targetBounds;
+#endif
+        }
+        return pure;
+    }
+    return GFMaterial(view);
+}
+static void GFRestoreSmallFolderBackdrop(UIView *view, GFFolderLifecycle *lifecycle) {
+    if (!view || !lifecycle || !lifecycle.ownedSmallBackdropView) return;
+    SEL bgGet = NSSelectorFromString(@"backgroundView");
+    SEL bgSet = NSSelectorFromString(@"setBackgroundView:");
+    Method getM = class_getInstanceMethod(view.class, bgGet);
+    Method setM = class_getInstanceMethod(view.class, bgSet);
+    if (!getM || !setM || !GFSignature(setM, 3) || method_getNumberOfArguments(getM) != 2) {
+        lifecycle.ownedSmallBackdropView = nil;
+        return;
+    }
+    char rtype[32]; method_getReturnType(getM, rtype, sizeof(rtype));
+    if (rtype[0] != '@') {
+        lifecycle.ownedSmallBackdropView = nil;
+        return;
+    }
+    UIView *currentBg = ((id(*)(id,SEL))objc_msgSend)(view, bgGet);
+    if (currentBg == lifecycle.ownedSmallBackdropView) {
+        ++lifecycle.nativeDepth;
+        @try { ((void(*)(id,SEL,id))objc_msgSend)(view, bgSet, nil); }
+        @finally { --lifecycle.nativeDepth; }
+    }
+    lifecycle.ownedSmallBackdropView = nil;
+}
+// Desktop small folders use SBFolderIconImageView's native setBackgroundView:
+// with a pure CABackdropLayer view (free of MTMaterialView group merging).
+// Expanded folders keep strict direct-MTMaterialView selection. App Library
+// owns a dedicated background view upgraded via +layerClass.
 static UIView *GFBackdropHost(UIView *view) {
     if (GFIsLibraryView(view)) return view;
+    if (GFIsSmallFolderView(view)) return GFEnsureSmallFolderBackdrop(view, GFLifecycle(view));
     return GFMaterial(view);
 }
 // The native host casts the external shadow. A backdrop filter is clipped by
@@ -655,7 +859,7 @@ static void GFUpdateNativeShadow(UIView *view,UIView *material,CGFloat radius) {
     if (state.shadowHost==host &&
         CGRectEqualToRect(state.shadowRect,rect) &&
         fabs(state.shadowCorner-radius)<0.0001 &&
-        host.shadowOpacity==0.03456f &&
+        host.shadowOpacity==0.020736f &&
         fabs(host.shadowRadius-2.8)<=0.0001 &&
         fabs(host.shadowOffset.width)<=0.0001 &&
         fabs(host.shadowOffset.height-8.03)<=0.0001 &&
@@ -673,7 +877,7 @@ static void GFUpdateNativeShadow(UIView *view,UIView *material,CGFloat radius) {
         state.shadowRect=CGRectNull;
     }
     [CATransaction begin]; [CATransaction setDisableActions:YES];
-    if (host.shadowOpacity!=0.03456f) host.shadowOpacity=0.03456f;
+    if (host.shadowOpacity!=0.020736f) host.shadowOpacity=0.020736f;
     if (fabs(host.shadowRadius-2.8)>0.0001) host.shadowRadius=2.8;
     if (fabs(host.shadowOffset.width)>0.0001 || fabs(host.shadowOffset.height-8.03)>0.0001)
         host.shadowOffset=CGSizeMake(0,8.03);
@@ -716,7 +920,7 @@ static void GFFrontendDiagnostic(UIView *view,UIView *host,NSString *reason,unsi
     dispatch_async(queue,^{
         static NSMutableArray *events; if (!events) events=[NSMutableArray array];
         [events addObject:event];
-        NSData *data=[NSJSONSerialization dataWithJSONObject:@{@"version":@"0.1.8",@"events":events} options:0 error:nil];
+        NSData *data=[NSJSONSerialization dataWithJSONObject:@{@"version":@"0.1.9",@"events":events} options:0 error:nil];
         [data writeToFile:@"/var/mobile/Library/Accessibility/gf-frontend-state.json" options:NSDataWritingAtomic error:nil];
     });
 }
@@ -769,6 +973,7 @@ static void GFRefreshBody(UIView *view) {
         GFRestore(lifecycle.previousBinding);
         lifecycle.previousBinding=nil;
         ++lifecycle.previousGeneration;
+        GFRestoreSmallFolderBackdrop(view, lifecycle);
         return;
     }
     uint64_t ready=GFReadyState();
@@ -954,7 +1159,7 @@ typedef struct {
 } GFHooks;
 static GFHooks GFSmall, GFLarge, GFAppLibrary, GFMaterialHooks;
 static IMP GFOriginalSmallCleanup, GFOriginalSmallAppearance;
-static IMP GFOriginalSmallBgStyle, GFOriginalSmallRasterization, GFOriginalSmallReuse;
+static IMP GFOriginalSmallBgStyle, GFOriginalSmallRasterization, GFOriginalSmallReuse, GFOriginalSmallSetBgView;
 static IMP GFOriginalLargeUpdateGlass, GFOriginalLargeUpdateEffect;
 static void GFNativeCallback(UIView *s,SEL c,IMP original,UITraitCollection *previous,BOOL trait,BOOL windowOrMaterial) {
     GFFolderBinding *binding=windowOrMaterial?GFAssociatedBinding(s,&GFMaterialBindingKey):nil;
@@ -988,19 +1193,30 @@ static void GFSmallAppearanceHook(UIView *s,SEL c) { GFNativeCallback(s,c,GFOrig
 static void GFSmallBgStyleHook(UIView *s,SEL c) { GFNativeCallback(s,c,GFOriginalSmallBgStyle,nil,NO,NO); }
 static void GFSmallRasterizationHook(UIView *s,SEL c) { GFNativeCallback(s,c,GFOriginalSmallRasterization,nil,NO,NO); }
 static void GFSmallReuseHook(UIView *s,SEL c) { GFNativeCallback(s,c,GFOriginalSmallReuse,nil,NO,NO); }
+static void GFSmallSetBgViewHook(UIView *s,SEL c,id bgView) {
+    GFFolderLifecycle *state = s ? GFLifecycle(s) : nil;
+    if (state) ++state.nativeDepth;
+    @try { ((void(*)(id,SEL,id))GFOriginalSmallSetBgView)(s,c,bgView); }
+    @finally { if (state) --state.nativeDepth; }
+    if (s && !GFNativeUpdating(s) && (!bgView || ![bgView isKindOfClass:GFSmallBackdropView.class]))
+        GFRefresh(s);
+}
 static void GFLargeUpdateGlassHook(UIView *s,SEL c) { GFNativeCallback(s,c,GFOriginalLargeUpdateGlass,nil,NO,NO); }
 static void GFLargeUpdateEffectHook(UIView *s,SEL c) { GFNativeCallback(s,c,GFOriginalLargeUpdateEffect,nil,NO,NO); }
-static void GFInstallOptionalVoid(Class cls,NSString *selectorName,IMP replacement,IMP *originalOut) {
+static void GFInstallOptionalMethod(Class cls,NSString *selectorName,unsigned argCount,IMP replacement,IMP *originalOut) {
     if (!cls || cls == UIView.class || ![cls isSubclassOfClass:UIView.class] || *originalOut) return;
     SEL selector = NSSelectorFromString(selectorName);
     Method method = class_getInstanceMethod(cls,selector);
-    if (!GFSignature(method,2)) return;
+    if (!GFSignature(method,argCount)) return;
     class_addMethod(cls,selector,method_getImplementation(method),method_getTypeEncoding(method));
     unsigned count=0; Method *owned=class_copyMethodList(cls,&count); Method local=NULL;
     for (unsigned j=0;j<count;++j) if (method_getName(owned[j]) == selector) local=owned[j];
     free(owned);
     if (!local) return;
     *originalOut = method_setImplementation(local,replacement);
+}
+static void GFInstallOptionalVoid(Class cls,NSString *selectorName,IMP replacement,IMP *originalOut) {
+    GFInstallOptionalMethod(cls,selectorName,2,replacement,originalOut);
 }
 static void GFInstall(GFHooks *h,NSString *name,IMP layout,IMP window,IMP traits) {
     if (h->installed) return;
@@ -1041,6 +1257,7 @@ static void GFInstallAllHooks(void) {
     GFInstallOptionalVoid(GFSmall.cls,@"_updateCurrentBackgroundStyle",(IMP)GFSmallBgStyleHook,&GFOriginalSmallBgStyle);
     GFInstallOptionalVoid(GFSmall.cls,@"_updateRasterization",(IMP)GFSmallRasterizationHook,&GFOriginalSmallRasterization);
     GFInstallOptionalVoid(GFSmall.cls,@"prepareForReuse",(IMP)GFSmallReuseHook,&GFOriginalSmallReuse);
+    GFInstallOptionalMethod(GFSmall.cls,@"setBackgroundView:",3,(IMP)GFSmallSetBgViewHook,&GFOriginalSmallSetBgView);
     GFInstallOptionalVoid(GFLarge.cls,@"updateGlass",(IMP)GFLargeUpdateGlassHook,&GFOriginalLargeUpdateGlass);
     GFInstallOptionalVoid(GFLarge.cls,@"_updateCurrentEffect",(IMP)GFLargeUpdateEffectHook,&GFOriginalLargeUpdateEffect);
 }

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Derive folder lighting without modifying Vendor or the live Theseus engine.
-Keep the 2.88 amplitude gain; replace the legacy face-colour side band with the
-GlassPlatter edgeShadeLayer analytic AA curve, in physical render pixels.
+Apply the 1.728 amplitude gain (40% reduction from 2.88); replace the legacy
+face-colour side band with the GlassPlatter edgeShadeLayer analytic AA curve,
+in physical render pixels.
 External shadows belong on an unclipped original native host CALayer, not in
 this mask-bounded Metal output; the Clear shader shadow uniform stays zero.
 """
@@ -9,7 +10,7 @@ from pathlib import Path
 import argparse,hashlib,json
 P=Path(__file__).resolve().parents[1]
 VENDOR=P/'Vendor/Theseus/Sources/Theseus/Shaders/TheseusShaders.metal'
-GAIN=2.88
+GAIN=1.728
 PLATTER_SOURCE={
     'commit':'8b1174c1a891f58ee6f42728fcad7d1c4fb101eb',
     'path':'Vendor/GlassPlatter/GlassPlatterView.swift',
@@ -17,12 +18,12 @@ PLATTER_SOURCE={
     'coverageLines':[118,130], 'shadeLines':[163,179], 'shadowLines':[104,114],
 }
 # Reporting contract for the frontend, NOT a request to enable the shader shadow.
-NATIVE_SHADOW={'baseOpacity':0.012, 'gain':GAIN, 'opacity':0.03456,
+NATIVE_SHADOW={'baseOpacity':0.012, 'gain':GAIN, 'opacity':0.020736,
                'sigmaPt':2.8, 'offsetPt':[0.0,8.03], 'color':'black',
                'shaderAmount':0.0, 'requiresUnclippedNativeHost':True,
                'implementedByGenerator':False, 'nativeRadiusIsApproximation':True}
 HELPER='''// LiquidFolder: GlassPlatterView.swift edgeShadeLayer, source SHA in build proof.
-static float gfFolderEdgeAmplitude(float value) { return value * 2.88f; }
+static float gfFolderEdgeAmplitude(float value) { return value * 1.728f; }
 
 // Exact area coverage of a unit pixel cut by the locally planar contour.
 static float gfFolderPlatterCoverage(float distance, float normalX, float normalY) {
@@ -122,7 +123,7 @@ def transform(source):
 def build(output):
     raw=VENDOR.read_bytes(); source=raw.decode(); generated=transform(source)
     output=Path(output);output.write_text(generated)
-    return {'gain':GAIN,'increasePercent':188,'increaseOverPreviousPercent':80,'previousGain':1.6,'vendorSHA256':hashlib.sha256(raw).hexdigest(),
+    return {'gain':GAIN,'increasePercent':72.8,'changeOverPreviousPercent':-40,'previousGain':2.88,'vendorSHA256':hashlib.sha256(raw).hexdigest(),
             'generatedSHA256':hashlib.sha256(generated.encode()).hexdigest(),
             'patchSites':sum(count for _,_,count in PATCHES),
             'effects':['native rim line and glow','GlassPlatter analytic edgeShadeLayer',

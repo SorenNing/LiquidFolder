@@ -1,8 +1,12 @@
 # 液态文件夹（LiquidFolder）
 
 独立文件夹背景材质插件。唯一渲染基线：**GlassSwitchDock 0.1.25 / e51729f 优化版**。
-包 ID：`com.ning.glassfolder`；版本 `0.1.8`；Author / Maintainer：`Ning`。
+包 ID：`com.ning.glassfolder`；版本 `0.1.9`；Author / Maintainer：`Ning`。
 源码仓库：`SorenNing/LiquidFolder`。原 Dock 仓库不修改。
+
+## 0.1.9 彻底根治桌面小文件夹共享组消失 + 边缘光影/阴影整体降低 40%
+- **桌面小文件夹彻底脱离 `MTMaterialView` 共享捕获组（基于 82 iOS 17.2 `SBFolderIconImageView.h` 与 0.1.8 真机日志）**：0.1.8 真机日志证实 App 资源库（纯净 `CABackdropLayer`）与展开大文件夹均为 0 失败，唯独桌面小文件夹（`SBFolderIconImageView`）因继续挂载 `MTMaterialView` 在翻页时被系统刷回共享 `groupName`，导致 9 个文件夹被 QuartzCore 合并成 `1487×567` / `325×701` 合集大图而消失。0.1.9 改用 17.2 原生 `SBFolderIconImageView -setBackgroundView:` 接口，直接替换为纯净 `CABackdropLayer` 背景视图（`GFSmallBackdropView`，自动排除 `SBHLibraryAdditionalItemsIndicatorIconImageView` 与无背景/降透明视图，停用时通过 `setBackgroundView:nil` 完整恢复），并在 `CABackdropLayer` 上补齐 `setGroupName:` / `setGroupNamespace:` / `setUsesGlobalGroupNamespace:` 锁定与 `GFApply` 快路径校验。
+- **边缘发光、暗边与投影整体降低 40%**：`tools/folder-lighting.py` 统一增益由 `2.88` 降至 `1.728`（`2.88 × 0.6`），前端宿主外部阴影 `shadowOpacity` 由 `0.03456` 降至 `0.020736`（`0.03456 × 0.6`），其余折射、模糊、阴影半径/偏移与四向均衡曲线保持不变。
 
 ## 0.1.8 桌面小文件夹消失与资源库滚动闪烁根治（基于 82 iOS 17.2 头文件 + 0.1.7 真机录屏与日志）
 - **前端 17.2 原生 `CABackdropLayer`/`SpringBoardHome` 精准保护**：按 82 查证的 iOS 17.2 (`21C62`) `CABackdropLayer.h`、`MTMaterialLayer.h`、`SBFolderIconImageView.h` 与 `SBFolderBackgroundView.h`，为目标 backdrop 层设置并保护 `ignoresScreenClip = YES`（防滑动出屏边缘被裁切）、`marginWidth = 0`、`zoom = 0`、`allowsInPlaceFiltering = NO`、`reducesCaptureBitDepth = NO`、`zoomEnabled = NO`，并补挂 `SBFolderIconImageView` 的 `_updateCurrentBackgroundStyle` / `_updateRasterization` / `prepareForReuse` 与 `SBFolderBackgroundView` 的 `_updateCurrentEffect`（停用时完整还原）。

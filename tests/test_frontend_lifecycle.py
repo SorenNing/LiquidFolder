@@ -6,7 +6,8 @@ from pathlib import Path
 import argparse, subprocess, sys, tempfile, unittest
 P=Path(__file__).resolve().parents[1]
 S=P/'src/GFFolder.mm'
-PREFIX=r'''#import <Foundation/Foundation.h>
+PREFIX=r'''#define GF_FRONTEND_TEST 1
+#import <Foundation/Foundation.h>
 #import <QuartzCore/QuartzCore.h>
 #import <objc/runtime.h>
 #import <objc/message.h>
@@ -56,6 +57,21 @@ typedef NS_ENUM(NSInteger, UIUserInterfaceStyle) { UIUserInterfaceStyleLight=1, 
 @end
 @implementation GFTestMaterial
 @end
+@interface GFTestSmallFolder:UIView
+@property(nonatomic,strong) UIView *backgroundView;
+@property double continuousCornerRadius;
+@end
+@implementation GFTestSmallFolder
+- (void)setBackgroundView:(UIView *)bg {
+    _backgroundView = bg;
+    if (bg) { bg.superview = self; self.subviews = @[bg]; }
+    else { self.subviews = @[]; }
+}
+@end
+@interface GFTestAdditionalItemsIndicator:GFTestSmallFolder
+@end
+@implementation GFTestAdditionalItemsIndicator
+@end
 @interface GFTestLibrary:UIView
 - (void)_updateVisualStyling;
 @end
@@ -91,6 +107,7 @@ typedef NS_ENUM(NSInteger, UIUserInterfaceStyle) { UIUserInterfaceStyleLight=1, 
 @property BOOL zoomEnabled;
 @property(copy) NSString *groupName;
 @property(copy) NSString *groupNamespace;
+@property BOOL usesGlobalGroupNamespace;
 @property BOOL layerUsesCoreImageFilters;
 @property BOOL windowServerAware;
 @end
@@ -121,6 +138,8 @@ def fixture_source():
     core=source[source.index('static bool GFUsedSlots'):source.index('// Each class gets an owned method entry')]
     core=core.replace('@"CABackdropLayer"','@"GFTestBackdropLayer"').replace('@"CAFilter"','@"GFTestFilter"').replace('@"MTMaterialView"','@"GFTestMaterial"')
     core=core.replace('@"SBHLibraryCategoryPodBackgroundView"','@"GFTestLibrary"')
+    core=core.replace('@"SBFolderIconImageView"','@"GFTestSmallFolder"')
+    core=core.replace('@"SBHLibraryAdditionalItemsIndicatorIconImageView"','@"GFTestAdditionalItemsIndicator"')
     return PREFIX+core+CASES
 
 CASES=r'''
@@ -173,7 +192,7 @@ int main(void) { @autoreleasepool {
     layer.filters=@[updated];
     CHECK(layer.filterWrites==writes); // no stock/empty frame was submitted
     CHECK([Type(layer) isEqual:name]); CHECK(binding.originalFilters.firstObject==updated);
-    CHECK(fabs(owner.layer.shadowOpacity-0.03456)<0.000001);
+    CHECK(fabs(owner.layer.shadowOpacity-0.020736)<0.000001);
     CHECK(fabs(owner.layer.shadowRadius-2.8)<0.00001);
     CHECK(fabs(owner.layer.shadowOffset.width)<0.00001 && fabs(owner.layer.shadowOffset.height-8.03)<0.00001);
     CHECK(owner.layer.shadowPath!=NULL);
@@ -201,6 +220,10 @@ int main(void) { @autoreleasepool {
     layer.marginWidth=24.0; CHECK(fabs(layer.marginWidth)<0.0001);
     layer.zoom=0.05; CHECK(fabs(layer.zoom)<0.0001);
     layer.allowsInPlaceFiltering=YES; CHECK(!layer.allowsInPlaceFiltering);
+    // Group isolation stays locked against MTMaterialView shared-group overwrites and restores on disable.
+    layer.groupName=@"SBFolderSharedGroup"; CHECK([layer.groupName isEqual:binding.groupName]);
+    layer.groupNamespace=@"global-ns"; CHECK([layer.groupNamespace isEqual:@"com.ning.glassfolder.glass"]);
+    layer.usesGlobalGroupNamespace=YES; CHECK(!layer.usesGlobalGroupNamespace);
     owner.window=nil; GFRefresh(owner);
     CHECK(objc_getAssociatedObject(owner,&GFBindingKey)==binding); CHECK(binding.slot==slot);
     CHECK([Type(layer) isEqual:name]); owner.window=window; GFRefresh(owner);
@@ -242,7 +265,7 @@ int main(void) { @autoreleasepool {
     CHECK(libraryBinding.backdrop==libraryLayer && library.subviews.count==0);
     CHECK([Type(libraryLayer) hasPrefix:@GF_FOLDER_FILTER_PREFIX]);
     CHECK(libraryLayer.backgroundColor==NULL && libraryLayer.compositingFilter==nil);
-    CHECK(fabs(librarySup.layer.shadowOpacity-0.03456)<0.000001 && librarySup.layer.shadowPath!=NULL);
+    CHECK(fabs(librarySup.layer.shadowOpacity-0.020736)<0.000001 && librarySup.layer.shadowPath!=NULL);
     [library _updateVisualStyling];
     CHECK(libraryLayer.backgroundColor==NULL && libraryLayer.compositingFilter==nil);
     // A nested native backdrop is supported without touching sibling icons.
@@ -272,9 +295,33 @@ int main(void) { @autoreleasepool {
     second.layer=libraryLayer; GFRefresh(second);
     CHECK(objc_getAssociatedObject(second,&GFBindingKey)==nil);
     CHECK(GFAssociatedBinding(libraryLayer,&GFLayerBindingKey)==libraryBinding);
+    // Home Screen small folder swaps MTMaterialView for a pure CABackdropLayer via native setBackgroundView:,
+    // excludes additional-items indicator and solid Reduce Transparency backgrounds, and restores cleanly.
+    GFTestSmallFolder *smallFolder=[GFTestSmallFolder new]; smallFolder.window=window;
+    smallFolder.bounds=CGRectMake(0,0,64,64); smallFolder.continuousCornerRadius=14.4;
+    GFTestMaterial *smallMat=[GFTestMaterial new]; smallMat.bounds=smallFolder.bounds; smallMat.layer.cornerRadius=14.4;
+    smallFolder.backgroundView=smallMat;
+    GFRefresh(smallFolder);
+    CHECK([smallFolder.backgroundView isKindOfClass:GFSmallBackdropView.class]);
+    CHECK([smallFolder.backgroundView.layer isKindOfClass:GFTestBackdropLayer.class]);
+    CHECK(fabs(smallFolder.backgroundView.layer.cornerRadius-14.4)<0.01);
+    CHECK(smallFolder.backgroundView.layer.masksToBounds);
+    GFFolderBinding *smallBinding=objc_getAssociatedObject(smallFolder,&GFBindingKey);
+    CHECK(smallBinding.active && smallBinding.backdrop==smallFolder.backgroundView.layer);
+    CHECK([Type(smallBinding.backdrop) hasPrefix:@GF_FOLDER_FILTER_PREFIX]);
+    GFTestAdditionalItemsIndicator *indicator=[GFTestAdditionalItemsIndicator new]; indicator.window=window;
+    indicator.bounds=CGRectMake(0,0,64,64); indicator.backgroundView=[GFTestMaterial new];
+    GFRefresh(indicator);
+    CHECK(![indicator.backgroundView isKindOfClass:GFSmallBackdropView.class]);
+    GFTestSmallFolder *solidFolder=[GFTestSmallFolder new]; solidFolder.window=window;
+    solidFolder.bounds=CGRectMake(0,0,64,64); solidFolder.backgroundView=[UIView new];
+    GFRefresh(solidFolder);
+    CHECK(![solidFolder.backgroundView isKindOfClass:GFSmallBackdropView.class]);
+    puts("SMALL_FOLDER_PURE_BACKDROP_OK swapped=1 indicator_excluded=1 solid_excluded=1");
     puts("LIBRARY_NATIVE_BACKDROP_OK self=1 nested=1 ambiguous_rejected=1 unrelated_rejected=1 owner_preserved=1");
     // Only explicit disable restores the latest system recipe/configuration.
-    GFEnabledCache=NO; GFRefresh(owner); GFRefresh(library); GFRefresh(nested);
+    GFEnabledCache=NO; GFRefresh(owner); GFRefresh(library); GFRefresh(nested); GFRefresh(smallFolder);
+    CHECK(smallFolder.backgroundView==nil && objc_getAssociatedObject(smallFolder,&GFBindingKey)==nil);
     CHECK(libraryLayer.filters.firstObject==stock && nestedLayer.filters.firstObject==stock);
     CHECK(libraryLayer.backgroundColor!=NULL && [libraryLayer.compositingFilter isEqual:@"vibrantColorMatrix"]);
     CHECK(fabs(librarySup.layer.shadowOpacity)<0.000001);
@@ -285,7 +332,7 @@ int main(void) { @autoreleasepool {
     CHECK(owner.layer.shadowRadius==4);
     CHECK(CGSizeEqualToSize(owner.layer.shadowOffset,CGSizeMake(1,2)));
     CHECK(CGPathEqualToPath(owner.layer.shadowPath,savedShadow));
-    CHECK([layer.groupName isEqual:@"system-group"]); CHECK([layer.groupNamespace isEqual:@"system-ns"]);
+    CHECK([layer.groupName isEqual:@"SBFolderSharedGroup"]); CHECK([layer.groupNamespace isEqual:@"global-ns"]); CHECK(layer.usesGlobalGroupNamespace);
     CHECK(layer.mask==mask); CHECK(CATransform3DEqualToTransform(layer.transform,transform));
     CHECK([layer.animationKeys isEqual:keys]); CHECK(other.filters.firstObject==stock);
     puts("DIRECT_NATIVE_LAYER_REPLACEMENT_OK"); printf("assertions=%u\n",assertions);
