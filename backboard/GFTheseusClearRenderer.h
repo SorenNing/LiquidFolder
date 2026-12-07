@@ -151,32 +151,32 @@ typedef enum GFTheseusSurfaceStatus {
 typedef struct GFTheseusSurfaceMapping {
     float widthPx, heightPx, pixelsPerPoint;
     bool cropSource;
+    bool topLeftOrigin;
 } GFTheseusSurfaceMapping;
 
 static inline GFTheseusSurfaceStatus GFTheseusResolveSurface(
     uint64_t srcW, uint64_t srcH, uint64_t dstW, uint64_t dstH,
     const GFFolderGeometryState * GF_NULLABLE geometry, GFTheseusSurfaceMapping * GF_NULLABLE out) {
-    if (out) *out = (GFTheseusSurfaceMapping){0, 0, 0, false};
+    if (out) *out = (GFTheseusSurfaceMapping){0, 0, 0, false, false};
     if (!srcW || !srcH || !dstW || !dstH ||
         srcW > 8192ULL || srcH > 8192ULL ||
         dstW > 8192ULL || dstH > 8192ULL) return GFTheseusSurfaceInvalid;
 
     const bool exactMatch = (srcW == dstW && srcH == dstH);
-    const bool paddedDst = !exactMatch &&
-        dstW >= srcW && dstH >= srcH &&
-        (dstW - srcW) <= 128ULL && (dstH - srcH) <= 128ULL &&
-        dstW * 2ULL <= srcW * 3ULL && dstH * 2ULL <= srcH * 3ULL;
-    const bool croppedSrc = !exactMatch &&
-        srcW >= dstW && srcH >= dstH &&
-        (srcW - dstW) <= 128ULL && (srcH - dstH) <= 128ULL &&
-        srcW * 2ULL <= dstW * 3ULL && srcH * 2ULL <= dstH * 3ULL;
-    if (!exactMatch && !paddedDst && !croppedSrc) return GFTheseusSurfaceNeedsRegion;
+    const uint64_t diffW = srcW >= dstW ? (srcW - dstW) : (dstW - srcW);
+    const uint64_t diffH = srcH >= dstH ? (srcH - dstH) : (dstH - srcH);
+    const uint64_t minW = srcW < dstW ? srcW : dstW;
+    const uint64_t minH = srcH < dstH ? srcH : dstH;
+    const uint64_t maxW_pair = srcW > dstW ? srcW : dstW;
+    const uint64_t maxH_pair = srcH > dstH ? srcH : dstH;
+    const bool closePair = exactMatch || (
+        diffW <= 128ULL && diffH <= 128ULL &&
+        maxW_pair * 2ULL <= minW * 3ULL && maxH_pair * 2ULL <= minH * 3ULL);
+    if (!closePair) return GFTheseusSurfaceNeedsRegion;
 
-    // For exact/paddedDst the active render domain is src (centered inside dst).
-    // For croppedSrc (e.g. 245x247 blur-margined source -> 194x194 layer dest),
-    // we crop the centered dstW x dstH region out of sourceTexture.
-    float w = croppedSrc ? (float)dstW : (float)srcW;
-    float h = croppedSrc ? (float)dstH : (float)srcH;
+    uint64_t activeW = minW;
+    uint64_t activeH = minH;
+    bool topLeftOrigin = false;
     float scale = 3.0f;
 
     if (geometry && geometry->valid) {
@@ -185,6 +185,33 @@ static inline GFTheseusSurfaceStatus GFTheseusResolveSurface(
             !isfinite(geometry->cornerRadiusPt) || geometry->cornerRadiusPt < 0.0f)
             return GFTheseusSurfaceInvalid;
 
+        float geomScale = 3.0f;
+        if (isfinite(geometry->screenScale) && geometry->screenScale >= 1.0f && geometry->screenScale <= 4.0f) {
+            geomScale = geometry->screenScale;
+        }
+
+        // During desktop folder close settle, QuartzCore retains an oversized
+        // ~245x245/244x251 animation texture for a 64x64@3 (192x192) small folder
+        // while compositing only the top-left (0, 0, 192, 192) sub-rect. Clamp the
+        // render domain to the layer's true pixel bounds at (0, 0) so right/bottom
+        // rims stay aligned and do not snap/flash when QuartzCore returns to 192x192.
+        uint64_t geomPxW = (uint64_t)llroundf(gw * geomScale);
+        uint64_t geomPxH = (uint64_t)llroundf(gh * geomScale);
+        if (geomPxW >= 32ULL && geomPxH >= 32ULL && geomPxW <= 256ULL && geomPxH <= 256ULL &&
+            activeW >= geomPxW + 24ULL && activeW <= geomPxW + 96ULL &&
+            activeH >= geomPxH + 24ULL && activeH <= geomPxH + 96ULL) {
+            activeW = geomPxW;
+            activeH = geomPxH;
+            topLeftOrigin = true;
+        }
+    }
+
+    const bool cropSource = (srcW > activeW || srcH > activeH);
+    float w = (float)activeW;
+    float h = (float)activeH;
+
+    if (geometry && geometry->valid) {
+        float gw = geometry->widthPt, gh = geometry->heightPt;
         float geomScale = 3.0f;
         if (isfinite(geometry->screenScale) && geometry->screenScale >= 1.0f && geometry->screenScale <= 4.0f) {
             geomScale = geometry->screenScale;
@@ -227,7 +254,7 @@ static inline GFTheseusSurfaceStatus GFTheseusResolveSurface(
 
     if (!isfinite(scale) || scale < 0.15f || scale > 4.0f)
         return GFTheseusSurfaceNeedsRegion;
-    if (out) *out = (GFTheseusSurfaceMapping){w, h, scale, croppedSrc};
+    if (out) *out = (GFTheseusSurfaceMapping){w, h, scale, cropSource, topLeftOrigin};
     return GFTheseusSurfaceLocal;
 }
 // GF_SURFACE_MAPPING_END

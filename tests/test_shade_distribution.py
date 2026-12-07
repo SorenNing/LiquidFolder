@@ -15,11 +15,11 @@ class ShadeDistribution(unittest.TestCase):
         generated = lighting.transform(lighting.VENDOR.read_text())
         helpers = generated[generated.index('static float gfFolderEdgeAmplitude('):
                             generated.index('static half4 glassRimComposite(')]
-        # Mutate only the angular weight; execute the same production coverage,
-        # distance bands, soft shade and gain for both implementations.
-        weight = 'float edgeWeight = 1.0f;'
+        # Mutate only the angular weight back to uniform 1.0f; execute the same
+        # production coverage, distance bands, soft shade and 1.3x gain for both.
+        weight = 'float edgeWeight = nx2 * nx2 * nx2;'
         self.assertEqual(helpers.count(weight), 1)
-        legacy = helpers.replace(weight, 'float edgeWeight = pow(normalX * normalX, 3.0f);')
+        legacy = helpers.replace(weight, 'float edgeWeight = 1.0f;')
         source = r'''
 #include <algorithm>
 #include <cmath>
@@ -35,25 +35,32 @@ static void require(bool ok, const char* label) {
 }
 int main() {
  const double pi=3.14159265358979323846;
- const float axes[][2]={{1,0},{0,1},{-1,0},{0,-1}};
+ const float lateral[][2]={{1,0},{-1,0}};
+ const float topBottom[][2]={{0,1},{0,-1}};
  for (bool dark : {false,true}) {
    const float first=dark ? 0.70f : 0.35f, second=dark ? 0.34f : 0.17f;
    for (int ring=0;ring<2;++ring) {
      const float d=0.5f+ring, expected=ring ? second : first;
-     for (const auto& n : axes) {
+     for (const auto& n : lateral) {
        float a=current::gfFolderPlatterShadeAlpha(d,n[0],n[1],dark);
-       require(std::abs(a-expected)<1e-7f,"four-direction band strength");
+       require(std::abs(a-expected)<1e-7f,"lateral band strength");
        float opacity=clamp(current::gfFolderEdgeAmplitude(a),0.0f,1.0f);
-       require(std::abs(opacity-clamp(expected*1.728f,0.0f,1.0f))<1e-7f,
-               "single unchanged gain and clamp");
+       require(std::abs(opacity-clamp(expected*1.3f,0.0f,1.0f))<1e-7f,
+               "1.3x gain and clamp on lateral rim");
      }
-     float oldCap=legacy::gfFolderPlatterShadeAlpha(d,0,1,dark);
-     require(std::abs(oldCap-(dark ? 0.0f : (ring ? 0.06f : 0.12f)))<1e-7f,
-             "legacy cap landmark");
-     require(std::abs(oldCap-expected)>0.1f,"legacy must fail equal-strength invariant");
+     for (const auto& n : topBottom) {
+       float a=current::gfFolderPlatterShadeAlpha(d,n[0],n[1],dark);
+       require(a==0.0f,"top/bottom outer black line strictly zero");
+       float opacity=clamp(current::gfFolderEdgeAmplitude(a),0.0f,1.0f);
+       require(opacity==0.0f,"top/bottom opacity strictly zero");
+     }
+     // Negative control: old uniform weight painted non-zero black line on top/bottom.
+     float oldTop=legacy::gfFolderPlatterShadeAlpha(d,0,1,dark);
+     require(std::abs(oldTop-expected)<1e-7f,"legacy uniform top landmark");
+     require(oldTop>0.1f,"legacy must fail zero top/bottom black-line invariant");
      ++rejected;
    }
-   // Entire original left/right profile, not only two landmark samples.
+   // Entire original left/right profile preserved identically.
    for (int i=-256;i<=16;++i) for (float nx : {-1.0f,1.0f}) {
      float d=i*0.25f;
      require(current::gfFolderPlatterShadeAlpha(d,nx,0,dark)==
@@ -62,34 +69,37 @@ int main() {
    for (int angle=0;angle<720;++angle) {
      double theta=angle*pi/360;
      float nx=std::cos(theta), ny=std::sin(theta);
-     // At d=1, coverage is 0, 1/2, 1 for every unit normal.
-     // This tests *all* contour angles, not just cardinal/diagonal symmetry.
+     float nx2=nx*nx, w=nx2*nx2*nx2;
+     float expectedAt1=(w>0.0001f) ? (first+second)*0.5f*w : 0.0f;
      require(std::abs(current::gfFolderPlatterShadeAlpha(1,nx,ny,dark)-
-                      (first+second)*0.5f)<2e-6f,"no angular darkening lobe");
+                      expectedAt1)<2e-6f,"smooth normalX^6 angular profile at d=1");
      for (int i=6;i<=22;++i) {
        float d=i*0.125f;
        float a=current::gfFolderPlatterShadeAlpha(d,nx,ny,dark);
-       float rotated=current::gfFolderPlatterShadeAlpha(d,-ny,nx,dark);
+       float mirrorX=current::gfFolderPlatterShadeAlpha(d,-nx,ny,dark);
+       float mirrorY=current::gfFolderPlatterShadeAlpha(d,nx,-ny,dark);
        require(std::isfinite(a) && a>=0 && a<=first+2e-6f,"finite nonnegative bands");
-       require(std::abs(a-rotated)<2e-6f,"quarter-turn symmetry outside soft shade");
+       require(std::abs(a-mirrorX)<2e-6f && std::abs(a-mirrorY)<2e-6f,
+               "mirror symmetry across left/right and top/bottom");
      }
      for (float d : {-1.0f,-33.0f,-35.0f,-64.0f})
        require(current::gfFolderPlatterShadeAlpha(d,nx,ny,dark)==
                legacy::gfFolderPlatterShadeAlpha(d,nx,ny,dark),"interior soft shade preserved");
    }
-   // Independent 45-degree unit-pixel coverage at +/-0.25 physical pixels.
+   // 45-degree corner AA with normalX^6 = (0.5)^3 = 0.125.
    const double tail=std::pow(std::sqrt(0.5)-0.25,2);
    for (int quadrant=0;quadrant<4;++quadrant) {
      double theta=pi/4+quadrant*pi/2;
      float nx=std::cos(theta), ny=std::sin(theta);
+     float w=std::pow(nx*nx,3);
      require(std::abs(current::gfFolderPlatterShadeAlpha(0.75f,nx,ny,dark)-
-                      (first*(1-tail)+second*tail))<2e-6,"corner first-band AA");
+                      (first*(1-tail)+second*tail)*w)<2e-6,"corner first-band AA");
      require(std::abs(current::gfFolderPlatterShadeAlpha(2.25f,nx,ny,dark)-
-                      second*tail)<2e-6,"corner second-band AA");
+                      second*tail*w)<2e-6,"corner second-band AA");
      require(current::gfFolderPlatterShadeAlpha(2.75f,nx,ny,dark)==0,
              "no widened outer footprint");
    }
-   // Cross axes and corner bisectors, including AA and soft-shade overlap.
+   // Cross axes and corner bisectors: smooth continuous transition without spikes.
    for (int seam=0;seam<8;++seam) for (int i=-3;i<=11;++i) {
      double theta=seam*pi/4, h=1e-4;
      float d=i*0.25f;
@@ -103,7 +113,7 @@ int main() {
  }
  std::printf("SHADE_DISTRIBUTION_OK checks=%d angular_normals=720 themes=2 legacy_rejected=%d\n",
              checks,rejected);
- std::puts("BAND_ALPHA light=0.35,0.17 dark=0.70,0.34 four_directions=equal gain=1.728");
+ std::puts("BAND_ALPHA lateral_light=0.35,0.17 lateral_dark=0.70,0.34 top_bottom=0.0 gain=1.3");
  return 0;
 }
 '''

@@ -192,7 +192,7 @@ int main(void) { @autoreleasepool {
     layer.filters=@[updated];
     CHECK(layer.filterWrites==writes); // no stock/empty frame was submitted
     CHECK([Type(layer) isEqual:name]); CHECK(binding.originalFilters.firstObject==updated);
-    CHECK(fabs(owner.layer.shadowOpacity-0.020736)<0.000001);
+    CHECK(fabs(owner.layer.shadowOpacity-0.0156)<0.000001);
     CHECK(fabs(owner.layer.shadowRadius-2.8)<0.00001);
     CHECK(fabs(owner.layer.shadowOffset.width)<0.00001 && fabs(owner.layer.shadowOffset.height-8.03)<0.00001);
     CHECK(owner.layer.shadowPath!=NULL);
@@ -265,7 +265,7 @@ int main(void) { @autoreleasepool {
     CHECK(libraryBinding.backdrop==libraryLayer && library.subviews.count==0);
     CHECK([Type(libraryLayer) hasPrefix:@GF_FOLDER_FILTER_PREFIX]);
     CHECK(libraryLayer.backgroundColor==NULL && libraryLayer.compositingFilter==nil);
-    CHECK(fabs(librarySup.layer.shadowOpacity-0.020736)<0.000001 && librarySup.layer.shadowPath!=NULL);
+    CHECK(fabs(librarySup.layer.shadowOpacity-0.0156)<0.000001 && librarySup.layer.shadowPath!=NULL);
     [library _updateVisualStyling];
     CHECK(libraryLayer.backgroundColor==NULL && libraryLayer.compositingFilter==nil);
     // A nested native backdrop is supported without touching sibling icons.

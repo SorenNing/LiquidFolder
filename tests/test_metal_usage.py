@@ -189,6 +189,72 @@ int main(int argc, const char **argv) {
                 CHECK(out[(rc.dh / 2) * rc.dw + rc.dw / 2] != 0);
                 printf("PASS real Metal device-log case: %s\n", rc.name);
             }
+                // 0.1.9 real device closing settle (245x245 -> 244x251) clamps to top-left 192x192,
+                // and mixed-axis 171x172 -> 172x171 renders cleanly without dropping frames:
+                {
+                    id<MTLTexture> s = makeTex(245, 245, MTLTextureUsageShaderRead, 0xff2060a0);
+                    id<MTLTexture> d = makeTex(244, 251, MTLTextureUsageRenderTarget, 0);
+                    CHECK(s != nil && d != nil);
+                    id<MTLCommandBuffer> cmd = [queue commandBuffer];
+                    CHECK(GFTheseusRenderToDestination(device, library, cmd, s, d, &folder64, false));
+                    if (d.storageMode == MTLStorageModeManaged) {
+                        id<MTLBlitCommandEncoder> blit = [cmd blitCommandEncoder];
+                        [blit synchronizeResource:d]; [blit endEncoding];
+                    }
+                    [cmd commit]; [cmd waitUntilCompleted];
+                    CHECK(cmd.status == MTLCommandBufferStatusCompleted && !cmd.error);
+                    std::vector<uint32_t> out(244 * 251, 0);
+                    [d getBytes:out.data() bytesPerRow:244 * 4 fromRegion:MTLRegionMake2D(0, 0, 244, 251) mipmapLevel:0];
+                    // Active 192x192 top-left region is rendered; pixels outside (0..192, 0..192) remain clear.
+                    CHECK(out[96 * 244 + 96] != 0);
+                    CHECK(out[220 * 244 + 220] == 0);
+                    puts("PASS real Metal 0.1.10 closing 245x245->244x251 top-left 192x192 clamp");
+                }
+                {
+                    id<MTLTexture> s = makeTex(171, 172, MTLTextureUsageShaderRead, 0xff2060a0);
+                    id<MTLTexture> d = makeTex(172, 171, MTLTextureUsageRenderTarget, 0);
+                    CHECK(s != nil && d != nil);
+                    id<MTLCommandBuffer> cmd = [queue commandBuffer];
+                    CHECK(GFTheseusRenderToDestination(device, library, cmd, s, d, &folder64, false));
+                    if (d.storageMode == MTLStorageModeManaged) {
+                        id<MTLBlitCommandEncoder> blit = [cmd blitCommandEncoder];
+                        [blit synchronizeResource:d]; [blit endEncoding];
+                    }
+                    [cmd commit]; [cmd waitUntilCompleted];
+                    CHECK(cmd.status == MTLCommandBufferStatusCompleted && !cmd.error);
+                    puts("PASS real Metal 0.1.10 mixed-axis 171x172->172x171");
+                }
+            // Multi-folder same-command-buffer scratch reuse: 9 simultaneous 192x192 folders
+            // sharing one MTLCommandBuffer must all produce distinct valid non-zero outputs.
+            {
+                id<MTLCommandBuffer> batchCmd = [queue commandBuffer];
+                std::vector<id<MTLTexture>> srcs, dsts;
+                for (unsigned i = 0; i < 9; ++i) {
+                    uint32_t fill = 0xff203040u + i * 0x00101010u;
+                    id<MTLTexture> s = makeTex(192, 192, MTLTextureUsageShaderRead, fill);
+                    id<MTLTexture> d = makeTex(192, 192, MTLTextureUsageRenderTarget, 0);
+                    CHECK(s != nil && d != nil);
+                    CHECK(GFTheseusRenderToDestination(device, library, batchCmd, s, d, &folder64, false));
+                    if (d.storageMode == MTLStorageModeManaged) {
+                        id<MTLBlitCommandEncoder> blit = [batchCmd blitCommandEncoder];
+                        [blit synchronizeResource:d]; [blit endEncoding];
+                    }
+                    srcs.push_back(s); dsts.push_back(d);
+                }
+                [batchCmd commit]; [batchCmd waitUntilCompleted];
+                CHECK(batchCmd.status == MTLCommandBufferStatusCompleted && !batchCmd.error);
+                uint32_t firstCenter = 0;
+                for (unsigned i = 0; i < 9; ++i) {
+                    std::vector<uint32_t> out(192 * 192, 0);
+                    [dsts[i] getBytes:out.data() bytesPerRow:192 * 4
+                           fromRegion:MTLRegionMake2D(0, 0, 192, 192) mipmapLevel:0];
+                    uint32_t c = out[96 * 192 + 96];
+                    CHECK(c != 0);
+                    if (i == 0) firstCenter = c;
+                    else if (i == 8) CHECK(c != firstCenter);
+                }
+                puts("PASS real Metal 9-folder same-commandBuffer scratch reuse");
+            }
             // Negative controls: wildly mismatched pooled surfaces, thin slivers,
             // and full-screen framebuffers (including expanded folder -> 1293x2856) must be rejected.
             RealCase rejectCases[] = {

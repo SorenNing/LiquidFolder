@@ -1,8 +1,20 @@
-# 液态文件夹（LiquidFolder）
+# Folder 27（LiquidFolder）
 
 独立文件夹背景材质插件。唯一渲染基线：**GlassSwitchDock 0.1.25 / e51729f 优化版**。
-包 ID：`com.ning.glassfolder`；版本 `0.1.9`；Author / Maintainer：`Ning`。
+包 ID：`com.ning.glassfolder`；版本 `0.1.10`；Author / Maintainer：`Ning`。
 源码仓库：`SorenNing/LiquidFolder`。原 Dock 仓库不修改。
+
+## 0.1.10 去掉上下黑线 + 白色高光调至 1.3× + 发热/卡顿深度优化
+- **修复桌面小文件夹收起末段闪一下（基于 0.1.9 60fps 实机逐帧剖析与 `gf-render-state.json`）**：
+  - 60fps 实机逐帧像素对比证实：桌面文件夹收起末段约 230ms（`6.663s–6.897s`）左上两边缘完全到位（`LEFT x=61: 110.7 vs 110.7`、`TOP y=80: 253.0 vs 252.3`），唯独右下两边缘缺失，直到收起结束瞬间才弹出；对应 `gf-render-state.json` 同刻记录到 `64×64@3 (192×192)` 小文件夹被 QuartzCore 分配了 `245×245` / `245×247 → 244×251` / `243×250` 过分配动画表面（且存在 `171×172 ↔ 172×171` 1px 混轴舍入），导致原渲染器按 `245×245` 绘制而右下边缘被 `192×192` 裁切，或因混轴拒绝跳过帧。
+  - `GFTheseusResolveSurface` 与 `EncodeCropPass` 放行按轴 `<=128px` / `<=1.5×` 混轴微差，并对 `64×64@3` 小文件夹收起期 `245×245`/`244×251`（`+24..+96px`）过分配动画纹理夹持至左上角 `(0, 0, 192, 192)` 精确渲染与裁切，收起末段与静止态逐像素对齐、消除闪一下；展开大文件夹与 App 资源库完全保持不变。
+- **去掉上下黑线、白色高光调至 1.3×（`tools/folder-lighting.py`、`src/GFFolder.mm`）**：
+  - 将 `gfFolderPlatterShadeAlpha` 外圈暗边权重改为纯侧向 `normalX^6`（`nx2 * nx2 * nx2`，无 `pow` 超越指令），且当 `edgeWeight <= 0.0001` 时直接跳过 `near`/`far` 两次覆盖率计算 —— 浅色与深色模式下上下边缘外圈黑线严格归零（`0.0`），彻底消除红框处的上下黑线，保留左右柔和立体暗边；
+  - 统一边缘高光与光影增益由 `1.728×` 调整为 **`1.3×`**，前端宿主外部投影 `shadowOpacity` 同步由 `0.020736` 调至 **`0.0156`**（`0.012 × 1.3`）。
+- **发热与卡顿深度优化（零画质损失）**：
+  - **同帧命令缓冲临时纹理复用（`backboard/GFTheseusClearRenderer.mm`）**：同一 `MTLCommandBuffer` 内多个同尺寸文件夹（如桌面 9 个小文件夹 / 资源库 11 个卡片）顺序执行时共享同一组 `scratchA/detailTex/coarseTex`（及可选 `croppedSource`）与单次 `addCompletedHandler`，将每帧临时纹理签出与显存占用减少约 **80%–90%**，避免 48 槽池溢出触发 Metal 驱动逐帧重建显存与卡顿；同时用 `static const` 零数组消除每帧栈清零开销。
+  - **后端热路径零冗余诊断查询（`backboard/GFBackboardRender.mm`）**：稳态成功帧跳过 `GFDescribeTexture` / `GFDescribeCommand` 等 10+ 次 ObjC 属性查询，仅在出错或前 8 次诊断采样时按需采集标量元数据。
+  - **前端热路径去 KVC / 去 `@try`（`src/GFFolder.mm`）**：缓存 `groupName` / `backgroundView` / `setBackgroundView:` / `continuousCornerRadius` 选择器与直调 `objc_msgSend`，消除滑动/布局帧中的重复字符串转 `SEL` 与 KVC 异常帧开销。
 
 ## 0.1.9 彻底根治桌面小文件夹共享组消失 + 边缘光影/阴影整体降低 40%
 - **桌面小文件夹彻底脱离 `MTMaterialView` 共享捕获组（基于 82 iOS 17.2 `SBFolderIconImageView.h` 与 0.1.8 真机日志）**：0.1.8 真机日志证实 App 资源库（纯净 `CABackdropLayer`）与展开大文件夹均为 0 失败，唯独桌面小文件夹（`SBFolderIconImageView`）因继续挂载 `MTMaterialView` 在翻页时被系统刷回共享 `groupName`，导致 9 个文件夹被 QuartzCore 合并成 `1487×567` / `325×701` 合集大图而消失。0.1.9 改用 17.2 原生 `SBFolderIconImageView -setBackgroundView:` 接口，直接替换为纯净 `CABackdropLayer` 背景视图（`GFSmallBackdropView`，自动排除 `SBHLibraryAdditionalItemsIndicatorIconImageView` 与无背景/降透明视图，停用时通过 `setBackgroundView:nil` 完整恢复），并在 `CABackdropLayer` 上补齐 `setGroupName:` / `setGroupNamespace:` / `setUsesGlobalGroupNamespace:` 锁定与 `GFApply` 快路径校验。

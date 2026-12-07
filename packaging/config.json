@@ -1,11 +1,11 @@
 {
   "name": "GlassFolder",
-  "displayName": "液态文件夹",
+  "displayName": "Folder 27",
   "repository": "SorenNing/LiquidFolder",
   "repositoryStatus": "user-confirmed-ASCII-name",
   "buildAuthorization": "one authorized dual-architecture workflow_dispatch; no automatic rerun",
   "package": "com.ning.glassfolder",
-  "version": "0.1.9",
+  "version": "0.1.10",
   "deployment": "15.0",
   "baseline": "GlassSwitchDock 0.1.25 e51729f",
   "author": "Ning",

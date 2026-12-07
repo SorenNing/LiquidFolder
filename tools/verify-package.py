@@ -68,7 +68,7 @@ def verify(deb,scheme):
     require(set(controls)=={'control','md5sums'},'Unexpected maintainer scripts or metadata')
     control=dict(line.split(': ',1) for line in controls['control'].decode().splitlines() if line)
     require(control.get('Architecture')==('iphoneos-arm64' if scheme=='rootless' else 'iphoneos-arm64e'),'Wrong package architecture')
-    require(control.get('Name')=='液态文件夹' and control.get('Package')=='com.ning.glassfolder','Wrong package identity')
+    require(control.get('Name')=='Folder 27' and control.get('Package')=='com.ning.glassfolder','Wrong package identity')
     require(control.get('Author')=='Ning' and control.get('Maintainer')=='Ning','Wrong authorship')
     require(int(control.get('Installed-Size','0'))>0,'Missing Installed-Size')
     require(('roothide (>= 0.0.1)' in control['Depends'])==(scheme=='roothide'),'Wrong runtime dependency')

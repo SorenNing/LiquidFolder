@@ -673,7 +673,7 @@ int main() {
     Case cases[] = {
         {"full",192,192,192,192,full,GFTheseusSurfaceLocal,false},
         {"steady_194x194",194,194,194,194,full,GFTheseusSurfaceLocal,false},
-        {"steady_245x247",245,247,245,247,full,GFTheseusSurfaceLocal,false},
+        {"steady_245x247",245,247,245,247,full,GFTheseusSurfaceLocal,true},
         {"steady_library_510x510",510,510,510,510,libraryPod,GFTheseusSurfaceLocal,false},
         {"steady_expanded_992x1088",992,1088,992,1088,expandedReal,GFTheseusSurfaceLocal,false},
         {"padded_dst_16px",192,192,224,192,full,GFTheseusSurfaceLocal,false},
@@ -683,6 +683,14 @@ int main() {
         {"device_small_crop_245x247_to_194x194",245,247,194,194,full,GFTheseusSurfaceLocal,true},
         {"device_small_crop_146x192_to_128x192",146,192,128,192,full,GFTheseusSurfaceLocal,true},
         {"device_expanded_crop_983x1077_to_887x970",983,1077,887,970,expandedReal,GFTheseusSurfaceLocal,true},
+        // 0.1.9 real device closing settle & mixed-axis rounding cases:
+        // 245x245 / 245x247 oversized closing textures for 64x64@3 (192x192) clamp
+        // to top-left (0, 0, 192, 192) so right/bottom rims stay visible until steady state.
+        {"device_close_oversized_245x245",245,245,245,245,full,GFTheseusSurfaceLocal,true},
+        {"device_close_mixed_245x245_to_244x251",245,245,244,251,full,GFTheseusSurfaceLocal,true},
+        {"device_close_mixed_245x247_to_243x250",245,247,243,250,full,GFTheseusSurfaceLocal,true},
+        {"device_zoom_mixed_171x172_to_172x171",171,172,172,171,full,GFTheseusSurfaceLocal,true},
+        {"device_zoom_mixed_172x171_to_171x172",172,171,171,172,full,GFTheseusSurfaceLocal,true},
         // Open/close zoom & App Library partial scroll frames:
         {"closing_zoom_scale",150,150,150,150,expanded,GFTheseusSurfaceLocal,false},
         {"deep_closing_zoom",93,93,93,93,expanded,GFTheseusSurfaceLocal,false},
@@ -716,13 +724,18 @@ int main() {
         {"overflow",UINT64_MAX,192,UINT64_MAX,192,full,GFTheseusSurfaceInvalid,false}
     };
     for (auto &test : cases) {
-        GFTheseusSurfaceMapping m{99,99,99,true};
+        GFTheseusSurfaceMapping m{99,99,99,true,true};
         auto got = GFTheseusResolveSurface(test.sw,test.sh,test.dw,test.dh,&test.g,&m);
         CHECK(got==test.want);
         if (got==GFTheseusSurfaceLocal) {
             CHECK(m.cropSource==test.wantCrop);
-            float expW = test.wantCrop ? (float)test.dw : (float)test.sw;
-            float expH = test.wantCrop ? (float)test.dh : (float)test.sh;
+            uint64_t minW = test.sw < test.dw ? test.sw : test.dw;
+            uint64_t minH = test.sh < test.dh ? test.sh : test.dh;
+            float expW = (float)minW, expH = (float)minH;
+            if (m.topLeftOrigin) {
+                expW = (float)llroundf(test.g.widthPt * test.g.screenScale);
+                expH = (float)llroundf(test.g.heightPt * test.g.screenScale);
+            }
             CHECK(m.widthPx==expW && m.heightPx==expH);
             GFTheseusGlassParams p;
             GFTheseusBuildClearParams(m.widthPx,m.heightPx,test.g.cornerRadiusPt,
@@ -740,8 +753,18 @@ int main() {
             float weights[33]; GFTheseusComputeGaussianWeights(dr,ds,weights);
             float sum=weights[0]; for(int i=1;i<=dr;++i) sum+=2*weights[i];
             CHECK(fabsf(sum-1)<0.00001f);
-        } else CHECK(m.widthPx==0 && m.heightPx==0 && m.pixelsPerPoint==0 && !m.cropSource);
-        printf("PASS CPU production surface: %s status=%d crop=%d\n",test.name,(int)got,(int)m.cropSource);
+        } else CHECK(m.widthPx==0 && m.heightPx==0 && m.pixelsPerPoint==0 && !m.cropSource && !m.topLeftOrigin);
+        printf("PASS CPU production surface: %s status=%d crop=%d tl=%d\n",test.name,(int)got,(int)m.cropSource,(int)m.topLeftOrigin);
+    }
+    // Explicitly verify closing settle 245x245 -> 244x251 clamps to top-left 192x192!
+    {
+        GFTheseusSurfaceMapping m{};
+        CHECK(GFTheseusResolveSurface(245,245,244,251,&full,&m)==GFTheseusSurfaceLocal);
+        CHECK(m.widthPx==192.0f && m.heightPx==192.0f && m.cropSource && m.topLeftOrigin);
+        CHECK(GFTheseusResolveSurface(245,247,245,247,&full,&m)==GFTheseusSurfaceLocal);
+        CHECK(m.widthPx==192.0f && m.heightPx==192.0f && m.cropSource && m.topLeftOrigin);
+        CHECK(GFTheseusResolveSurface(171,172,172,171,&full,&m)==GFTheseusSurfaceLocal);
+        CHECK(m.widthPx==171.0f && m.heightPx==171.0f && m.cropSource && !m.topLeftOrigin);
     }
     auto bad=full; bad.widthPt=NAN;
     CHECK(GFTheseusResolveSurface(192,192,192,192,&bad,nullptr)==GFTheseusSurfaceInvalid);
@@ -852,14 +875,14 @@ class BackendLifecycle(unittest.TestCase):
         backend = RENDER.read_text()
         for field in ("sourceTexture", "destinationTexture"):
             self.assertRegex(renderer, rf"{field}\.usage\s*!=\s*MTLTextureUsageUnknown\s*&&")
-        for field in ("source", "destination"):
-            self.assertRegex(backend, rf"snapshot\.{field}\.usage\s*!=\s*MTLTextureUsageUnknown\s*&&")
+        for var in ("srcUsage", "dstUsage"):
+            self.assertRegex(backend, rf"{var}\s*!=\s*MTLTextureUsageUnknown\s*&&")
         for name in ("destination-texture-unavailable", "command-after-stock-unavailable",
                      "source-device-unavailable", "texture-device-mismatch", "texture-dimensions",
                      "source-usage", "destination-usage", "stop-encoder-unavailable"):
             self.assertIn('"' + name + '"', backend)
         self.assertNotIn('"texture-compatibility"', backend)
-        self.assertIn('@"version": @"0.1.9"', backend)
+        self.assertIn('@"version": @"0.1.10"', backend)
         self.assertIn("recorded[GF_FOLDER_MAX_SLOTS]", backend)
         self.assertIn("count < limit", backend)
         self.assertIn("? 8 : 64", backend)

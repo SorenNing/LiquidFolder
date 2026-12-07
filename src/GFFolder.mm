@@ -26,6 +26,10 @@ static Class GFAdditionalItemsIndicatorClass(void);
 static Class GFLibraryPodClass(void);
 static SEL GFTypeSelector(void);
 static SEL GFFilterWithTypeSelector(void);
+static SEL GFGroupNameSelector(void);
+static SEL GFContinuousCornerRadiusSelector(void);
+static SEL GFBackgroundViewSelector(void);
+static SEL GFSetBackgroundViewSelector(void);
 static BOOL GFIsSmallFolderView(UIView *view);
 static BOOL GFIsLibraryView(UIView *view);
 static BOOL GFSignature(Method method, unsigned count);
@@ -88,6 +92,26 @@ static SEL GFTypeSelector(void) {
 static SEL GFFilterWithTypeSelector(void) {
     static SEL sel; static dispatch_once_t once;
     dispatch_once(&once, ^{ sel = NSSelectorFromString(@"filterWithType:"); });
+    return sel;
+}
+static SEL GFGroupNameSelector(void) {
+    static SEL sel; static dispatch_once_t once;
+    dispatch_once(&once, ^{ sel = NSSelectorFromString(@"groupName"); });
+    return sel;
+}
+static SEL GFContinuousCornerRadiusSelector(void) {
+    static SEL sel; static dispatch_once_t once;
+    dispatch_once(&once, ^{ sel = NSSelectorFromString(@"continuousCornerRadius"); });
+    return sel;
+}
+static SEL GFBackgroundViewSelector(void) {
+    static SEL sel; static dispatch_once_t once;
+    dispatch_once(&once, ^{ sel = NSSelectorFromString(@"backgroundView"); });
+    return sel;
+}
+static SEL GFSetBackgroundViewSelector(void) {
+    static SEL sel; static dispatch_once_t once;
+    dispatch_once(&once, ^{ sel = NSSelectorFromString(@"setBackgroundView:"); });
     return sel;
 }
 static BOOL GFIsSmallFolderView(UIView *view) {
@@ -266,11 +290,18 @@ static BOOL GFApply(GFFolderBinding *binding,NSString *name,BOOL probe) {
         BOOL stylingIntact = !binding.suppressVisualStyling ||
             (layer.backgroundColor == NULL && layer.compositingFilter == nil);
         BOOL groupIntact = YES;
-        @try {
-            id currentGroup = [layer valueForKey:@"groupName"];
+        SEL groupSel = GFGroupNameSelector();
+        if ([layer respondsToSelector:groupSel]) {
+            id currentGroup = ((id(*)(id,SEL))objc_msgSend)(layer, groupSel);
             groupIntact = [currentGroup isKindOfClass:NSString.class] &&
                 [currentGroup isEqualToString:binding.groupName];
-        } @catch (__unused NSException *exception) {}
+        } else {
+            @try {
+                id currentGroup = [layer valueForKey:@"groupName"];
+                groupIntact = [currentGroup isKindOfClass:NSString.class] &&
+                    [currentGroup isEqualToString:binding.groupName];
+            } @catch (__unused NSException *exception) {}
+        }
         if (filterIntact && stylingIntact && groupIntact) return YES;
         if (!groupIntact) binding.needsConfigSync = YES;
     }
@@ -681,18 +712,43 @@ static CALayer *GFNativeBackdrop(UIView *material) {
     }
     return found;
 }
+static BOOL GFSmallFolderSupportsBackgroundView(Class cls) {
+    static Class cachedCls = Nil;
+    static BOOL cachedSupported = NO;
+    if (cls == cachedCls) return cachedSupported;
+    SEL bgGet = GFBackgroundViewSelector();
+    SEL bgSet = GFSetBackgroundViewSelector();
+    Method getM = class_getInstanceMethod(cls, bgGet);
+    Method setM = class_getInstanceMethod(cls, bgSet);
+    BOOL ok = NO;
+    if (getM && setM && GFSignature(setM, 3) && method_getNumberOfArguments(getM) == 2) {
+        char rtype[32]; method_getReturnType(getM, rtype, sizeof(rtype));
+        ok = (rtype[0] == '@');
+    }
+    cachedCls = cls;
+    cachedSupported = ok;
+    return ok;
+}
 static CGFloat GFSmallFolderRadius(UIView *view, UIView *material, GFFolderLifecycle *lifecycle) {
     CGFloat radius = 0;
     if (material) radius = GFNativeRadius(view, material);
     if (radius <= 0 && view) {
-        SEL radSel = NSSelectorFromString(@"continuousCornerRadius");
-        Method m = class_getInstanceMethod(view.class, radSel);
-        if (m && method_getNumberOfArguments(m) == 2) {
-            char rtype[32]; method_getReturnType(m, rtype, sizeof(rtype));
-            if (rtype[0] == 'd') {
-                double r = ((double(*)(id,SEL))objc_msgSend)(view, radSel);
-                if (isfinite(r) && r > 0) radius = (CGFloat)r;
+        static Class cachedRadCls = Nil;
+        static BOOL cachedRadDouble = NO;
+        SEL radSel = GFContinuousCornerRadiusSelector();
+        if (view.class != cachedRadCls) {
+            Method m = class_getInstanceMethod(view.class, radSel);
+            BOOL ok = NO;
+            if (m && method_getNumberOfArguments(m) == 2) {
+                char rtype[32]; method_getReturnType(m, rtype, sizeof(rtype));
+                ok = (rtype[0] == 'd');
             }
+            cachedRadCls = view.class;
+            cachedRadDouble = ok;
+        }
+        if (cachedRadDouble) {
+            double r = ((double(*)(id,SEL))objc_msgSend)(view, radSel);
+            if (isfinite(r) && r > 0) radius = (CGFloat)r;
         }
     }
     if (radius <= 0 && lifecycle && lifecycle.savedSmallCornerRadius > 0)
@@ -702,20 +758,19 @@ static CGFloat GFSmallFolderRadius(UIView *view, UIView *material, GFFolderLifec
 }
 static UIView *GFEnsureSmallFolderBackdrop(UIView *view, GFFolderLifecycle *lifecycle) {
     if (!GFIsSmallFolderView(view) || !lifecycle) return nil;
-    SEL bgGet = NSSelectorFromString(@"backgroundView");
-    SEL bgSet = NSSelectorFromString(@"setBackgroundView:");
-    Method getM = class_getInstanceMethod(view.class, bgGet);
-    Method setM = class_getInstanceMethod(view.class, bgSet);
-    if (!getM || !setM || !GFSignature(setM, 3) || method_getNumberOfArguments(getM) != 2)
+    if (!GFSmallFolderSupportsBackgroundView(view.class))
         return GFMaterial(view);
-    char rtype[32]; method_getReturnType(getM, rtype, sizeof(rtype));
-    if (rtype[0] != '@') return GFMaterial(view);
+    SEL bgGet = GFBackgroundViewSelector();
+    SEL bgSet = GFSetBackgroundViewSelector();
     UIView *currentBg = ((id(*)(id,SEL))objc_msgSend)(view, bgGet);
     if ([currentBg isKindOfClass:GFSmallBackdropView.class]) {
-        CGFloat r = GFSmallFolderRadius(view, nil, lifecycle);
+        CGFloat r = (lifecycle.savedSmallCornerRadius > 0 && currentBg == lifecycle.ownedSmallBackdropView)
+            ? lifecycle.savedSmallCornerRadius
+            : GFSmallFolderRadius(view, nil, lifecycle);
         if (r > 0 && fabs(currentBg.layer.cornerRadius - r) > 0.01) currentBg.layer.cornerRadius = r;
         if (!currentBg.layer.masksToBounds) currentBg.layer.masksToBounds = YES;
-        if (![currentBg.layer.cornerCurve isEqualToString:kCACornerCurveContinuous])
+        if (currentBg.layer.cornerCurve != kCACornerCurveContinuous &&
+            ![currentBg.layer.cornerCurve isEqualToString:kCACornerCurveContinuous])
             currentBg.layer.cornerCurve = kCACornerCurveContinuous;
         if (CGRectIsEmpty(currentBg.bounds) && !CGRectIsEmpty(view.bounds)) {
 #ifndef GF_FRONTEND_TEST
@@ -766,7 +821,8 @@ static UIView *GFEnsureSmallFolderBackdrop(UIView *view, GFFolderLifecycle *life
         if (nativeRadius > 0 && fabs(pure.layer.cornerRadius - nativeRadius) > 0.01)
             pure.layer.cornerRadius = nativeRadius;
         if (!pure.layer.masksToBounds) pure.layer.masksToBounds = YES;
-        if (![pure.layer.cornerCurve isEqualToString:kCACornerCurveContinuous])
+        if (pure.layer.cornerCurve != kCACornerCurveContinuous &&
+            ![pure.layer.cornerCurve isEqualToString:kCACornerCurveContinuous])
             pure.layer.cornerCurve = kCACornerCurveContinuous;
         if (CGRectIsEmpty(pure.layer.bounds) && !CGRectIsEmpty(targetBounds)) {
 #ifndef GF_FRONTEND_TEST
@@ -782,19 +838,12 @@ static UIView *GFEnsureSmallFolderBackdrop(UIView *view, GFFolderLifecycle *life
 }
 static void GFRestoreSmallFolderBackdrop(UIView *view, GFFolderLifecycle *lifecycle) {
     if (!view || !lifecycle || !lifecycle.ownedSmallBackdropView) return;
-    SEL bgGet = NSSelectorFromString(@"backgroundView");
-    SEL bgSet = NSSelectorFromString(@"setBackgroundView:");
-    Method getM = class_getInstanceMethod(view.class, bgGet);
-    Method setM = class_getInstanceMethod(view.class, bgSet);
-    if (!getM || !setM || !GFSignature(setM, 3) || method_getNumberOfArguments(getM) != 2) {
+    if (!GFSmallFolderSupportsBackgroundView(view.class)) {
         lifecycle.ownedSmallBackdropView = nil;
         return;
     }
-    char rtype[32]; method_getReturnType(getM, rtype, sizeof(rtype));
-    if (rtype[0] != '@') {
-        lifecycle.ownedSmallBackdropView = nil;
-        return;
-    }
+    SEL bgGet = GFBackgroundViewSelector();
+    SEL bgSet = GFSetBackgroundViewSelector();
     UIView *currentBg = ((id(*)(id,SEL))objc_msgSend)(view, bgGet);
     if (currentBg == lifecycle.ownedSmallBackdropView) {
         ++lifecycle.nativeDepth;
@@ -859,7 +908,7 @@ static void GFUpdateNativeShadow(UIView *view,UIView *material,CGFloat radius) {
     if (state.shadowHost==host &&
         CGRectEqualToRect(state.shadowRect,rect) &&
         fabs(state.shadowCorner-radius)<0.0001 &&
-        host.shadowOpacity==0.020736f &&
+        host.shadowOpacity==0.0156f &&
         fabs(host.shadowRadius-2.8)<=0.0001 &&
         fabs(host.shadowOffset.width)<=0.0001 &&
         fabs(host.shadowOffset.height-8.03)<=0.0001 &&
@@ -877,7 +926,7 @@ static void GFUpdateNativeShadow(UIView *view,UIView *material,CGFloat radius) {
         state.shadowRect=CGRectNull;
     }
     [CATransaction begin]; [CATransaction setDisableActions:YES];
-    if (host.shadowOpacity!=0.020736f) host.shadowOpacity=0.020736f;
+    if (host.shadowOpacity!=0.0156f) host.shadowOpacity=0.0156f;
     if (fabs(host.shadowRadius-2.8)>0.0001) host.shadowRadius=2.8;
     if (fabs(host.shadowOffset.width)>0.0001 || fabs(host.shadowOffset.height-8.03)>0.0001)
         host.shadowOffset=CGSizeMake(0,8.03);
@@ -920,7 +969,7 @@ static void GFFrontendDiagnostic(UIView *view,UIView *host,NSString *reason,unsi
     dispatch_async(queue,^{
         static NSMutableArray *events; if (!events) events=[NSMutableArray array];
         [events addObject:event];
-        NSData *data=[NSJSONSerialization dataWithJSONObject:@{@"version":@"0.1.9",@"events":events} options:0 error:nil];
+        NSData *data=[NSJSONSerialization dataWithJSONObject:@{@"version":@"0.1.10",@"events":events} options:0 error:nil];
         [data writeToFile:@"/var/mobile/Library/Accessibility/gf-frontend-state.json" options:NSDataWritingAtomic error:nil];
     });
 }

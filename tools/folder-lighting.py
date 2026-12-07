@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Derive folder lighting without modifying Vendor or the live Theseus engine.
-Apply the 1.728 amplitude gain (40% reduction from 2.88); replace the legacy
-face-colour side band with the GlassPlatter edgeShadeLayer analytic AA curve,
-in physical render pixels.
+Apply the 1.3 amplitude gain (white rim highlight at 1.3x); remove top/bottom
+black lines completely while retaining smooth normalX^6 lateral side contour
+via the GlassPlatter edgeShadeLayer analytic AA curve, in physical render pixels.
 External shadows belong on an unclipped original native host CALayer, not in
 this mask-bounded Metal output; the Clear shader shadow uniform stays zero.
 """
@@ -10,7 +10,7 @@ from pathlib import Path
 import argparse,hashlib,json
 P=Path(__file__).resolve().parents[1]
 VENDOR=P/'Vendor/Theseus/Sources/Theseus/Shaders/TheseusShaders.metal'
-GAIN=1.728
+GAIN=1.3
 PLATTER_SOURCE={
     'commit':'8b1174c1a891f58ee6f42728fcad7d1c4fb101eb',
     'path':'Vendor/GlassPlatter/GlassPlatterView.swift',
@@ -18,12 +18,12 @@ PLATTER_SOURCE={
     'coverageLines':[118,130], 'shadeLines':[163,179], 'shadowLines':[104,114],
 }
 # Reporting contract for the frontend, NOT a request to enable the shader shadow.
-NATIVE_SHADOW={'baseOpacity':0.012, 'gain':GAIN, 'opacity':0.020736,
+NATIVE_SHADOW={'baseOpacity':0.012, 'gain':GAIN, 'opacity':0.0156,
                'sigmaPt':2.8, 'offsetPt':[0.0,8.03], 'color':'black',
                'shaderAmount':0.0, 'requiresUnclippedNativeHost':True,
                'implementedByGenerator':False, 'nativeRadiusIsApproximation':True}
 HELPER='''// LiquidFolder: GlassPlatterView.swift edgeShadeLayer, source SHA in build proof.
-static float gfFolderEdgeAmplitude(float value) { return value * 1.728f; }
+static float gfFolderEdgeAmplitude(float value) { return value * 1.3f; }
 
 // Exact area coverage of a unit pixel cut by the locally planar contour.
 static float gfFolderPlatterCoverage(float distance, float normalX, float normalY) {
@@ -43,14 +43,18 @@ static float gfFolderPlatterCoverage(float distance, float normalX, float normal
 // Source distance/depth/1/2/33/18/35 are PHYSICAL PIXELS, never point-scaled.
 // Return unboosted analytic alpha; the sole gain and clamp are at the call site.
 static float gfFolderPlatterShadeAlpha(float distance, float normalX, float normalY, bool isDark) {
-    // nativeGlassNormal is unit length: use equal weight at every contour angle.
-    // Existing analytic coverage handles corner AA; retain directional soft shade.
-    float edgeWeight = 1.0f;
+    // Lateral-only outer contour (normalX^6): zero top/bottom black lines in both
+    // light and dark mode, while preserving smooth left/right glass edge shading.
+    float nx2 = normalX * normalX;
+    float edgeWeight = nx2 * nx2 * nx2;
     float inside = gfFolderPlatterCoverage(distance, normalX, normalY);
-    float near = gfFolderPlatterCoverage(distance - 1.0f, normalX, normalY);
-    float far = gfFolderPlatterCoverage(distance - 2.0f, normalX, normalY);
-    float shadeAlpha = (near - inside) * (isDark ? 0.70f * edgeWeight : 0.12f + 0.23f * edgeWeight)
-        + (far - near) * (isDark ? 0.34f * edgeWeight : 0.06f + 0.11f * edgeWeight);
+    float shadeAlpha = 0.0f;
+    if (edgeWeight > 0.0001f) {
+        float near = gfFolderPlatterCoverage(distance - 1.0f, normalX, normalY);
+        float far = gfFolderPlatterCoverage(distance - 2.0f, normalX, normalY);
+        shadeAlpha = (near - inside) * ((isDark ? 0.70f : 0.35f) * edgeWeight)
+            + (far - near) * ((isDark ? 0.34f : 0.17f) * edgeWeight);
+    }
     if (inside > 0.0f) {
         float depth = max(-distance, 0.0f);
         if (normalY < 0.0f) {
@@ -59,7 +63,7 @@ static float gfFolderPlatterShadeAlpha(float distance, float normalX, float norm
             shadeAlpha += 0.016f * exp(-top * top) * normalY * normalY * inside;
         }
         float lateral = depth / 35.0f;
-        shadeAlpha += 0.021f * exp(-lateral * lateral) * normalX * normalX * inside;
+        shadeAlpha += 0.021f * exp(-lateral * lateral) * nx2 * inside;
     }
     return shadeAlpha;
 }
@@ -123,7 +127,7 @@ def transform(source):
 def build(output):
     raw=VENDOR.read_bytes(); source=raw.decode(); generated=transform(source)
     output=Path(output);output.write_text(generated)
-    return {'gain':GAIN,'increasePercent':72.8,'changeOverPreviousPercent':-40,'previousGain':2.88,'vendorSHA256':hashlib.sha256(raw).hexdigest(),
+    return {'gain':GAIN,'increasePercent':30,'previousGain':1.728,'topBottomBlackLineRemoved':True,'vendorSHA256':hashlib.sha256(raw).hexdigest(),
             'generatedSHA256':hashlib.sha256(generated.encode()).hexdigest(),
             'patchSites':sum(count for _,_,count in PATCHES),
             'effects':['native rim line and glow','GlassPlatter analytic edgeShadeLayer',
