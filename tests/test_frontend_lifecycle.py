@@ -38,10 +38,12 @@ typedef NS_ENUM(NSInteger, UIUserInterfaceStyle) { UIUserInterfaceStyleLight=1, 
 @property(weak) UIWindow *window;
 @property(strong) UITraitCollection *traitCollection;
 @property BOOL clipsToBounds;
++ (Class)layerClass;
 - (CGRect)convertRect:(CGRect)rect toView:(UIView *)view;
 @end
 @implementation UIView
-- (instancetype)init { if ((self=[super init])) { _layer=[CALayer layer]; _subviews=@[];
++ (Class)layerClass { return CALayer.class; }
+- (instancetype)init { if ((self=[super init])) { _layer=[[[self class] layerClass] layer]; _subviews=@[];
  _traitCollection=[UITraitCollection new]; _traitCollection.userInterfaceStyle=UIUserInterfaceStyleLight; } return self; }
 - (CGRect)convertRect:(CGRect)rect toView:(UIView *)view { (void)view; return rect; }
 @end
@@ -55,8 +57,17 @@ typedef NS_ENUM(NSInteger, UIUserInterfaceStyle) { UIUserInterfaceStyleLight=1, 
 @implementation GFTestMaterial
 @end
 @interface GFTestLibrary:UIView
+- (void)_updateVisualStyling;
 @end
 @implementation GFTestLibrary
+- (void)_updateVisualStyling {
+    CGColorSpaceRef sp = CGColorSpaceCreateDeviceRGB();
+    const CGFloat c[] = {0.725,0.725,0.725,0.5};
+    CGColorRef col = CGColorCreate(sp,c);
+    self.layer.backgroundColor = col;
+    CGColorRelease(col); CGColorSpaceRelease(sp);
+    self.layer.compositingFilter = @"vibrantColorMatrix";
+}
 @end
 @interface GFTestFilter:NSObject
 @property(copy) NSString *type;
@@ -115,6 +126,10 @@ int main(void) { @autoreleasepool {
     // Consume readiness token before geometry producer registrations.
     CHECK(GFReadyState()==GF_FOLDER_READY_IDENTITY_HOOKED);
     GFInstallLayerHook(); GFInstallLayerHook();
+    GFInstallLibraryLayerClass(); GFInstallLibraryLayerClass();
+    GFInstallLibraryStylingHook(); GFInstallLibraryStylingHook();
+    CHECK([GFTestLibrary layerClass] == GFTestBackdropLayer.class);
+    CHECK([UIView layerClass] == CALayer.class);
     UIWindow *window=[UIWindow new]; window.screen=[UIScreen new]; window.screen.scale=3;
     UIView *owner=[UIView new]; owner.window=window;
     owner.layer.shadowOpacity=0.33f; owner.layer.shadowRadius=4;
@@ -168,7 +183,12 @@ int main(void) { @autoreleasepool {
         CHECK(GFFolderUnpackGeometryState(binding.packed).isDark==!!(i&1));
     }
     CHECK(layer.filterWrites==writes);
+    // Steady-state repeated refreshes do zero filter/transaction rewrites.
+    for (unsigned i=0;i<64;++i) GFRefresh(owner);
+    CHECK(layer.filterWrites==writes);
     layer.enabled=NO; GFRefresh(owner); CHECK(layer.enabled);
+    // Scaling to 0.25 mid-transition stays 1.0 while active, and restores 0.25 on disable.
+    layer.scale=0.25; CHECK(layer.scale==1.0);
     owner.window=nil; GFRefresh(owner);
     CHECK(objc_getAssociatedObject(owner,&GFBindingKey)==binding); CHECK(binding.slot==slot);
     CHECK([Type(layer) isEqual:name]); owner.window=window; GFRefresh(owner);
@@ -191,20 +211,31 @@ int main(void) { @autoreleasepool {
     CALayer *root=[CALayer layer]; GFTestBackdropLayer *extra=[GFTestBackdropLayer layer];
     root.sublayers=@[other,extra]; UIView *ambiguous=[UIView new]; ambiguous.layer=root;
     CHECK(GFNativeBackdrop(ambiguous)==nil);
-    // Library background may BE the native backdrop, with no MTMaterialView.
-    GFTestLibrary *library=[GFTestLibrary new]; library.window=window;
-    library.bounds=CGRectMake(0,0,170,170);
-    GFTestBackdropLayer *libraryLayer=[GFTestBackdropLayer layer];
-    libraryLayer.bounds=library.bounds; libraryLayer.cornerRadius=32;
-    libraryLayer.filters=@[stock]; library.layer=libraryLayer;
+    // Library background upgrades via +layerClass, strips native visual styling
+    // while active, hosts shadow on unclipped superview, and restores styling.
+    UIView *librarySup=[UIView new]; librarySup.window=window; librarySup.bounds=CGRectMake(0,0,170,170);
+    GFTestLibrary *library=[GFTestLibrary new]; library.window=window; library.superview=librarySup;
+    library.bounds=CGRectMake(0,0,170,170); library.clipsToBounds=YES; library.layer.masksToBounds=YES;
+    library.layer.cornerRadius=32;
+    CHECK([library.layer isKindOfClass:GFTestBackdropLayer.class]);
+    GFTestBackdropLayer *libraryLayer=(GFTestBackdropLayer *)library.layer;
+    libraryLayer.bounds=library.bounds;
+    libraryLayer.filters=@[stock];
+    [library _updateVisualStyling];
+    CHECK(libraryLayer.backgroundColor!=NULL && libraryLayer.compositingFilter!=nil);
     CHECK(GFMaterial(library)==nil); CHECK(GFBackdropHost(library)==library);
     GFRefresh(library);
     GFFolderBinding *libraryBinding=objc_getAssociatedObject(library,&GFBindingKey);
     CHECK(libraryBinding.active && libraryBinding.material==library);
     CHECK(libraryBinding.backdrop==libraryLayer && library.subviews.count==0);
     CHECK([Type(libraryLayer) hasPrefix:@GF_FOLDER_FILTER_PREFIX]);
+    CHECK(libraryLayer.backgroundColor==NULL && libraryLayer.compositingFilter==nil);
+    CHECK(fabs(librarySup.layer.shadowOpacity-0.03456)<0.000001 && librarySup.layer.shadowPath!=NULL);
+    [library _updateVisualStyling];
+    CHECK(libraryLayer.backgroundColor==NULL && libraryLayer.compositingFilter==nil);
     // A nested native backdrop is supported without touching sibling icons.
     GFTestLibrary *nested=[GFTestLibrary new]; nested.window=window; nested.bounds=library.bounds;
+    nested.layer=[CALayer layer];
     CALayer *wrapper=[CALayer layer]; GFTestBackdropLayer *nestedLayer=[GFTestBackdropLayer layer];
     nestedLayer.bounds=nested.bounds; nestedLayer.filters=@[stock];
     wrapper.sublayers=@[nestedLayer]; nested.layer.sublayers=@[wrapper];
@@ -212,6 +243,7 @@ int main(void) { @autoreleasepool {
     CHECK(((GFFolderBinding *)objc_getAssociatedObject(nested,&GFBindingKey)).backdrop==nestedLayer);
     // Ambiguous category background: refuse; never pick the first backdrop.
     GFTestLibrary *multiple=[GFTestLibrary new]; multiple.window=window; multiple.bounds=library.bounds;
+    multiple.layer=[CALayer layer];
     GFTestBackdropLayer *left=[GFTestBackdropLayer layer],*right=[GFTestBackdropLayer layer];
     left.bounds=right.bounds=multiple.bounds; left.filters=right.filters=@[stock];
     multiple.layer.sublayers=@[left,right]; GFRefresh(multiple);
@@ -232,6 +264,8 @@ int main(void) { @autoreleasepool {
     // Only explicit disable restores the latest system recipe/configuration.
     GFEnabledCache=NO; GFRefresh(owner); GFRefresh(library); GFRefresh(nested);
     CHECK(libraryLayer.filters.firstObject==stock && nestedLayer.filters.firstObject==stock);
+    CHECK(libraryLayer.backgroundColor!=NULL && [libraryLayer.compositingFilter isEqual:@"vibrantColorMatrix"]);
+    CHECK(fabs(librarySup.layer.shadowOpacity)<0.000001);
     CHECK(objc_getAssociatedObject(owner,&GFBindingKey)==nil);
     CHECK(layer.filters.firstObject==updated); CHECK(layer.scale==0.25);
     CHECK(replacement.filters.firstObject==stock); CHECK(replacement.scale==0.5);
@@ -255,6 +289,11 @@ class Frontend(unittest.TestCase):
         self.assertIn('GFNativeBackdrop(material)',source)
         self.assertIn('binding.backdrop=layer',source)
         self.assertIn('binding.originalFilters = filters',source)
+        self.assertIn('GFInstallLibraryLayerClass',source)
+        self.assertIn('GFInstallLibraryStylingHook',source)
+        self.assertIn('GFShadowHostLayer',source)
+        for sel in ('setEnabled:','setScale:','setBackgroundColor:','setCompositingFilter:'):
+            self.assertIn(sel,source)
         self.assertIn('if (tail>=64)',source)
         self.assertIn('if (depth>=6',source)
     def test_native_core_on_macos(self):

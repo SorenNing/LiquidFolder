@@ -80,7 +80,7 @@ class Contracts(unittest.TestCase):
         for f in evidence['backboard']: self.assertEqual(hashlib.sha256((P/f['path']).read_bytes()).hexdigest(),f['actualSHA256'])
     def test_names_authorship_and_no_extra_features(self):
         cfg=json.loads((P/'packaging/config.json').read_text())
-        self.assertEqual(cfg['version'],'0.1.4')
+        self.assertEqual(cfg['version'],'0.1.5')
         self.assertEqual(cfg['displayName'],'液态文件夹')
         control=(P/'control').read_text()
         for text in ('Name: 液态文件夹','Maintainer: Ning','Author: Ning'): self.assertIn(text,control)

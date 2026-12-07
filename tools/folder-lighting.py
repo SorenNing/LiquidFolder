@@ -42,12 +42,14 @@ static float gfFolderPlatterCoverage(float distance, float normalX, float normal
 // Source distance/depth/1/2/33/18/35 are PHYSICAL PIXELS, never point-scaled.
 // Return unboosted analytic alpha; the sole gain and clamp are at the call site.
 static float gfFolderPlatterShadeAlpha(float distance, float normalX, float normalY, bool isDark) {
-    float side = pow(normalX * normalX, 3.0f);
+    // nativeGlassNormal is unit length: use equal weight at every contour angle.
+    // Existing analytic coverage handles corner AA; retain directional soft shade.
+    float edgeWeight = 1.0f;
     float inside = gfFolderPlatterCoverage(distance, normalX, normalY);
     float near = gfFolderPlatterCoverage(distance - 1.0f, normalX, normalY);
     float far = gfFolderPlatterCoverage(distance - 2.0f, normalX, normalY);
-    float shadeAlpha = (near - inside) * (isDark ? 0.70f * side : 0.12f + 0.23f * side)
-        + (far - near) * (isDark ? 0.34f * side : 0.06f + 0.11f * side);
+    float shadeAlpha = (near - inside) * (isDark ? 0.70f * edgeWeight : 0.12f + 0.23f * edgeWeight)
+        + (far - near) * (isDark ? 0.34f * edgeWeight : 0.06f + 0.11f * edgeWeight);
     if (inside > 0.0f) {
         float depth = max(-distance, 0.0f);
         if (normalY < 0.0f) {

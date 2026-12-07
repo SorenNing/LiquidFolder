@@ -1,8 +1,8 @@
 """Backend frame-failure recovery contracts and a real-entry-point macOS fixture.
 
 Run: python3 tests/test_backend_lifecycle.py
-Only Darwin compiles/runs the temporary Objective-C++ fixture (not the project).
-Other platforms still run the source contracts and fixture-generation checks.
+Only Darwin runs the Objective-C++ entry-point fixture. Every platform compiles
+and executes extracted production surface-mapping and uniform math as host C++.
 No Metal GPU, live notify service, network, or third-party Python modules needed.
 """
 from pathlib import Path
@@ -247,8 +247,8 @@ struct GFFixture {
     void restore() {
         command = [GFMockCommand new];
         command.device = (id<MTLDevice>)device;
-        source->testWidth = destination->testWidth = 256;
-        source->testHeight = destination->testHeight = 192;
+        source->testWidth = destination->testWidth = slot == 3 ? 240 : 440;
+        source->testHeight = destination->testHeight = 160;
         source->testUsage = MTLTextureUsageShaderRead;
         destination->testUsage = MTLTextureUsageRenderTarget;
         source->testDevice = destination->testDevice = (id<MTLDevice>)device;
@@ -320,7 +320,7 @@ static void GFUnknownUsageAndResourceTiming() {
     fixture.expectRender();
     fixture.restore();
     GFMockTexture *replacementSource = [GFMockTexture new];
-    replacementSource->testWidth = 256; replacementSource->testHeight = 192;
+    replacementSource->testWidth = 240; replacementSource->testHeight = 160;
     replacementSource->testUsage = MTLTextureUsageUnknown;
     replacementSource->testDevice = (id<MTLDevice>)fixture.device;
     GFMockCommand *replacementCommand = [GFMockCommand new];
@@ -336,8 +336,60 @@ static void GFUnknownUsageAndResourceTiming() {
     gStopCommand = (__bridge void *)replacementCommand;
     fixture.run();
     CHECK(gObservations.back().command == (__bridge void *)replacementCommand);
+    // Stock can also create resources that were nil on entry. It is the
+    // post-stock pair, not the preflight snapshot, that defines this frame.
+    fixture.restore();
+    fixture.sourceSurface.texture = nullptr;
+    fixture.context.command = nullptr;
+    gReplaceSource = true;
+    gStockSource = (__bridge void *)replacementSource;
+    gStockCommand = (__bridge void *)replacementCommand;
+    unsigned before = gRenderCalls;
+    fixture.run();
+    CHECK(gRenderCalls == before + 1);
+    CHECK(gObservations.back().source == (__bridge void *)replacementSource);
+    CHECK(gObservations.back().command == (__bridge void *)replacementCommand);
+    // Transition from a pre-stock full source to a post-stock 1px domain.
+    // Geometry explicitly describes that LOCAL domain, not the device crop.
+    for (NSUInteger width : {1U, 4U, 192U}) {
+        fixture.restore();
+        gPacked[3] = GFFolderPackGeometryState((float)width, 192, 0.5f, 1, false, false);
+        gChanged[3] = true;
+        replacementSource->testWidth = fixture.destination->testWidth = width;
+        replacementSource->testHeight = fixture.destination->testHeight = 192;
+        gReplaceSource = true;
+        gStockSource = (__bridge void *)replacementSource;
+        gStockCommand = (__bridge void *)replacementCommand;
+        before = gRenderCalls;
+        fixture.run();
+        CHECK(gRenderCalls == before + 1);
+        CHECK(gObservations.back().source == (__bridge void *)replacementSource);
+        CHECK(gObservations.back().geometry.widthPt == (float)width);
+    }
+    // Negative controls: the *same* 1px/4px resources with the device's 64pt
+    // square geometry do not tell us a shape-space region origin. A GPU-success
+    // report for the old 4px strip did not establish correct shape coordinates.
+    gPacked[3] = GFFolderPackGeometryState(64, 64, 14.375f, 3, false, false);
+    gChanged[3] = true;
+    for (NSUInteger width : {1U, 4U}) {
+        fixture.restore();
+        fixture.source->testWidth = fixture.destination->testWidth = width;
+        fixture.source->testHeight = fixture.destination->testHeight = 192;
+        before = gRenderCalls;
+        unsigned stops = gStopCalls;
+        fixture.run();
+        CHECK(gRenderCalls == before && gStopCalls == stops);
+    }
+    // A within-old-heuristic mismatch still needs a real source/dest rectangle.
+    fixture.restore();
+    fixture.source->testWidth = 4; fixture.destination->testWidth = 5;
+    before = gRenderCalls;
+    fixture.run();
+    CHECK(gRenderCalls == before);
+    GFSetGeometry(3, 120, false);
     fixture.restore();
     fixture.expectRender();
+    puts("PASS thin_local_and_unmapped_device_crop");
     puts("PASS unknown_usage_and_post_stock_resources");
 }
 
@@ -510,7 +562,168 @@ def _execute_body(source):
     return source[pos:end - 1]
 
 
+def production_cpu_fixture():
+    """Compile production C++ math verbatim; substitute only SIMD POD builtins.
+
+    This is not a Python reimplementation or a string-matching test. The same
+    mapping used by ExecuteRender/the real renderer runs against numeric inputs,
+    and the production uniform builder verifies shape size/radius/physical scale.
+    """
+    header = (ROOT / "backboard/GFTheseusClearRenderer.h").read_text()
+    renderer = (ROOT / "backboard/GFTheseusClearRenderer.mm").read_text()
+    types = header[header.index("typedef struct GFTheseusBlurParams"):
+                   header.index("#ifdef __cplusplus", header.index("typedef struct GFTheseusBlurParams"))]
+    mapping = header.split("// GF_SURFACE_MAPPING_BEGIN", 1)[1].split("// GF_SURFACE_MAPPING_END", 1)[0]
+    constants = renderer[renderer.index("static constexpr float kTintSpectrum"):
+                         renderer.index("static constexpr size_t kMaxPooledTextures")]
+    math = renderer[renderer.index("void GFTheseusComputeBlurSpec("):
+                    renderer.index("BOOL GFTheseusRenderToDestination(")]
+    return r'''#include <stdint.h>
+#include <stddef.h>
+#include <math.h>
+#include <string.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include "GFFolderIPC.h"
+#include "GFBackboardRouteTable.h"
+#include "GFExactCache.h"
+struct alignas(8) simd_float2 { float x,y; };
+struct alignas(16) simd_float4 { float x,y,z,w; };
+static simd_float2 simd_make_float2(float x,float y) { return {x,y}; }
+static simd_float4 simd_make_float4(float x,float y,float z,float w) { return {x,y,z,w}; }
+#define CHECK(x) do { if (!(x)) { fprintf(stderr,"FAIL CPU line %d: %s\n",__LINE__,#x); exit(1); } } while(0)
+''' + types + mapping + constants + math + CPU_CASES
+
+
+CPU_CASES = r'''
+static GFFolderGeometryState geometry(float w, float h, float r, float scale) {
+    return GFFolderUnpackGeometryState(GFFolderPackGeometryState(w,h,r,scale,false,false));
+}
+int main() {
+    static_assert(sizeof(GFTheseusGlassParams)==1152,"production uniform ABI");
+    auto full = geometry(64,64,14.375f,3);
+    auto expanded = geometry(310,310,38.0f,3);
+    auto one = geometry(1,192,0.5f,1);
+    auto four = geometry(4,192,1.5f,1);
+    struct Case { const char *name; uint64_t sw,sh,dw,dh; GFFolderGeometryState g; GFTheseusSurfaceStatus want; };
+    Case cases[] = {
+        {"full",192,192,192,192,full,GFTheseusSurfaceLocal},
+        {"padded_dst_16px",192,192,224,192,full,GFTheseusSurfaceLocal},
+        {"closing_zoom_scale",150,150,150,150,expanded,GFTheseusSurfaceLocal},
+        {"deep_closing_zoom",93,93,93,93,expanded,GFTheseusSurfaceLocal},
+        {"local_1px",1,192,1,192,one,GFTheseusSurfaceLocal},
+        {"local_4px",4,192,4,192,four,GFTheseusSurfaceLocal},
+        {"device_1px_missing_region",1,192,1,192,full,GFTheseusSurfaceNeedsRegion},
+        {"device_4px_missing_region",4,192,4,192,full,GFTheseusSurfaceNeedsRegion},
+        {"device_1_to_full",1,192,192,192,full,GFTheseusSurfaceNeedsRegion},
+        {"thin_mismatch_previously_allowed",4,192,5,192,four,GFTheseusSurfaceNeedsRegion},
+        {"full_mismatch_previously_allowed",192,192,193,192,full,GFTheseusSurfaceNeedsRegion},
+        {"unrelated_shape",128,100,128,100,full,GFTheseusSurfaceNeedsRegion},
+        {"unknown_uniform_downscale",1,1,1,1,full,GFTheseusSurfaceNeedsRegion},
+        {"zero_source",0,192,192,192,full,GFTheseusSurfaceInvalid},
+        {"zero_destination",192,192,192,0,full,GFTheseusSurfaceInvalid},
+        {"overflow",UINT64_MAX,192,UINT64_MAX,192,full,GFTheseusSurfaceInvalid}
+    };
+    for (auto &test : cases) {
+        GFTheseusSurfaceMapping m{99,99,99};
+        auto got = GFTheseusResolveSurface(test.sw,test.sh,test.dw,test.dh,&test.g,&m);
+        CHECK(got==test.want);
+        if (got==GFTheseusSurfaceLocal) {
+            CHECK(m.widthPx==test.sw && m.heightPx==test.sh);
+            GFTheseusGlassParams p;
+            GFTheseusBuildClearParams(m.widthPx,m.heightPx,test.g.cornerRadiusPt,
+                                     m.pixelsPerPoint,false,false,true,&p);
+            float expectedScale = fminf(fmaxf(m.pixelsPerPoint, 0.5f), 4.0f);
+            float expectedShortPt = fminf(test.sw, test.sh) / expectedScale;
+            float expectedRadius = fminf(fmaxf(test.g.cornerRadiusPt, 0.01f), expectedShortPt * 0.5f);
+            CHECK(p.viewSize.x==test.sw && p.viewSize.y==test.sh);
+            CHECK(p.glassScale.x==expectedScale);
+            CHECK(fabsf(p.cornerRadius + expectedRadius*expectedScale)<0.0001f);
+            CHECK(isfinite(p.glassBlurSigma.x) && p.glassBlurSigma.x>0);
+            int32_t dr,cr; float ds,cs;
+            GFTheseusComputeBlurSpec(m.pixelsPerPoint,&dr,&ds,&cr,&cs);
+            CHECK(dr>=1 && cr>=1 && isfinite(ds) && isfinite(cs));
+            float weights[33]; GFTheseusComputeGaussianWeights(dr,ds,weights);
+            float sum=weights[0]; for(int i=1;i<=dr;++i) sum+=2*weights[i];
+            CHECK(fabsf(sum-1)<0.00001f);
+        } else CHECK(m.widthPx==0 && m.heightPx==0 && m.pixelsPerPoint==0);
+        printf("PASS CPU production surface: %s status=%d\n",test.name,(int)got);
+    }
+    auto bad=full; bad.widthPt=NAN;
+    CHECK(GFTheseusResolveSurface(192,192,192,192,&bad,nullptr)==GFTheseusSurfaceInvalid);
+    bad=full; bad.cornerRadiusPt=INFINITY;
+    CHECK(GFTheseusResolveSurface(192,192,192,192,&bad,nullptr)==GFTheseusSurfaceInvalid);
+    // Native point geometry can be rounded by fixed16 IPC. A one-pixel-wide
+    // shape at @3x still has exactly one local texel; never allocate/stretch 2px.
+    auto scaled=geometry(1,192,0.5f,3);
+    GFTheseusSurfaceMapping m{};
+    CHECK(GFTheseusResolveSurface(3,576,3,576,&scaled,&m)==GFTheseusSurfaceLocal);
+    CHECK(m.pixelsPerPoint==3);
+    // RouteTable: 2048 route atoms + negative miss lookups + idempotence.
+    GFBackboardRouteTable rt;
+    for (uint32_t s = 0; s < 512; ++s) {
+        for (uint32_t v = 0; v < 4; ++v) {
+            uint32_t atom = 10000U + s * 4U + v;
+            bool isNew = false;
+            CHECK(rt.insert(atom, s, (v & 1U) != 0, &isNew) && isNew);
+        }
+    }
+    for (uint32_t s = 0; s < 512; ++s) {
+        for (uint32_t v = 0; v < 4; ++v) {
+            uint32_t atom = 10000U + s * 4U + v;
+            uint32_t gotSlot = 0; bool gotDark = false;
+            CHECK(rt.lookup(atom, &gotSlot, &gotDark));
+            CHECK(gotSlot == s && gotDark == ((v & 1U) != 0));
+        }
+    }
+    CHECK(!rt.lookup(0) && !rt.lookup(999999U));
+    // ExactCache: -0.0f vs +0.0f distinction, bit-exact uniform equality, LRU eviction.
+    GFExactCache<GFRenderUniformKey, GFTheseusGlassParams, 4> ucache;
+    unsigned builds = 0;
+    auto build = [&](const GFRenderUniformKey &k) {
+        ++builds;
+        GFTheseusGlassParams p;
+        GFTheseusBuildClearParams(k.width, k.height, k.radius, k.scale, k.isDark, k.continuousCapsule, true, &p);
+        return p;
+    };
+    GFRenderUniformKey k0{192, 192, 14.375f, 3, 1.5f, false, false};
+    const auto &p0 = ucache.get(k0, build);
+    const auto &p0_hit = ucache.get(k0, build);
+    CHECK(builds == 1 && memcmp(&p0, &p0_hit, sizeof(p0)) == 0);
+    GFRenderUniformKey kPos{192, 192, +0.0f, 3, 1.5f, false, false};
+    GFRenderUniformKey kNeg{192, 192, -0.0f, 3, 1.5f, false, false};
+    CHECK(!(kPos == kNeg));
+    for (int idx = 0; idx < 12; ++idx) {
+        GFRenderUniformKey ki{(float)(192 + idx * 8), 192, 14.375f, 3, 1.5f, (idx & 1) != 0, false};
+        const auto &cached = ucache.get(ki, build);
+        GFTheseusGlassParams direct;
+        GFTheseusBuildClearParams(ki.width, ki.height, ki.radius, ki.scale, ki.isDark, ki.continuousCapsule, true, &direct);
+        CHECK(memcmp(&cached, &direct, sizeof(direct)) == 0);
+    }
+    puts("PASS CPU extracted production mapping/uniforms: positive/negative numeric cases");
+    return 0;
+}
+'''
+
+
 class BackendLifecycle(unittest.TestCase):
+    def test_cpu_extracted_production_mapping_and_uniforms(self):
+        compiler = shutil.which("clang++") or shutil.which("g++")
+        self.assertIsNotNone(compiler, "CPU regression needs a host C++17 compiler")
+        with tempfile.TemporaryDirectory(prefix="gf-backend-cpu-") as directory:
+            source = Path(directory) / "production-math.cpp"
+            executable = Path(directory) / "production-math"
+            source.write_text(production_cpu_fixture())
+            result = subprocess.run([compiler, "-std=c++17", "-O0", "-I", str(ROOT / "src"),
+                                     "-I", str(ROOT / "backboard"),
+                                     str(source), "-o", str(executable)],
+                                    capture_output=True, text=True, timeout=60)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            result = subprocess.run([str(executable)], capture_output=True, text=True, timeout=15)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("positive/negative numeric cases", result.stdout)
+            print(result.stdout, end="", flush=True)
+
     def test_frame_failures_cannot_disable_backend_or_publish_ready(self):
         source = _without_comments(RENDER.read_text())
         self.assertNotIn("GFBackboardDisableAfterRenderFailure", source)
@@ -552,7 +765,7 @@ class BackendLifecycle(unittest.TestCase):
                      "source-usage", "destination-usage", "stop-encoder-unavailable"):
             self.assertIn('"' + name + '"', backend)
         self.assertNotIn('"texture-compatibility"', backend)
-        self.assertIn('@"version": @"0.1.4"', backend)
+        self.assertIn('@"version": @"0.1.5"', backend)
         self.assertIn("recorded[GF_FOLDER_MAX_SLOTS]", backend)
         self.assertIn("count < limit", backend)
         self.assertIn("? 8 : 64", backend)

@@ -2,6 +2,7 @@
 #import "GFTheseusClearRenderer.h"
 #import "GFFolderIPC.h"
 #import <os/lock.h>
+#include <atomic>
 #include <notify.h>
 #include <string.h>
 #include <stdio.h>
@@ -44,13 +45,6 @@ static id ReadObjCField(const void *base, ptrdiff_t offset) {
     uintptr_t raw = ReadField<uintptr_t>(base, offset);
     if (raw < 0x10000u) return nil;
     return (__bridge id)(void *)raw;
-}
-
-static bool DimensionMatches(NSUInteger source, NSUInteger destination) {
-    if (source < 2 || destination < 2) return false;
-    return destination >= source
-        ? ((destination - source <= 192) && (destination <= source * 2))
-        : (source - destination <= 64);
 }
 
 static GFFolderGeometryState ReadFolderGeometry(uint32_t slot) {
@@ -108,7 +102,7 @@ enum GFRenderFailure : unsigned {
     GFCommandDeviceMismatch, GFDimensionMismatch, GFSourceUsageMismatch,
     GFDestinationUsageMismatch, GFStopEncoderUnavailable, GFNilCommandAfterStop,
     GFCommandStateUnavailable, GFEncodeUnavailable, GFSharedCommandError,
-    GFEncodedSuccess, GFRenderFailureCount
+    GFEncodedSuccess, GFRegionUnavailable, GFRenderFailureCount
 };
 
 // Scalar metadata only: async diagnostics and completion blocks never retain a
@@ -138,6 +132,8 @@ static NSDictionary *GFTextureReport(const GFTextureDiagnostic &t) {
     return @{ @"present": @(t.present), @"width": @(t.width), @"height": @(t.height),
               @"pixelFormat": @(t.pixelFormat), @"usage": @(t.usage), @"hasDevice": @(t.hasDevice) };
 }
+static std::atomic<unsigned> gDiagnosticSuccesses{0};
+
 static void GFRenderDiagnostic(GFRenderFailure reason, uint32_t slot, GFRenderSnapshot snapshot) {
     // At most one event per (reason, slot), with a process-wide hard bound.
     // Success cannot exhaust the independent failure budget. No per-frame I/O.
@@ -150,7 +146,11 @@ static void GFRenderDiagnostic(GFRenderFailure reason, uint32_t slot, GFRenderSn
     unsigned &count = reason == GFEncodedSuccess ? successes : failures;
     unsigned limit = reason == GFEncodedSuccess ? 8 : 64;
     bool first = !(recorded[slot] & bit) && count < limit;
-    if (first) { recorded[slot] |= bit; ++count; }
+    if (first) {
+        recorded[slot] |= bit;
+        ++count;
+        if (reason == GFEncodedSuccess) gDiagnosticSuccesses.store(successes, std::memory_order_relaxed);
+    }
     os_unfair_lock_unlock(&lock);
     if (!first) return;
     double timestamp = [NSDate date].timeIntervalSince1970;
@@ -165,7 +165,8 @@ static void GFRenderDiagnostic(GFRenderFailure reason, uint32_t slot, GFRenderSn
             "source-after-stock-unavailable", "source-device-unavailable", "destination-device-unavailable",
             "texture-device-mismatch", "command-device-mismatch", "texture-dimensions",
             "source-usage", "destination-usage", "stop-encoder-unavailable", "command-after-stop-unavailable",
-            "command-state-unavailable", "encode-unavailable", "shared-command-error", "encoded-success"};
+            "command-state-unavailable", "encode-unavailable", "shared-command-error", "encoded-success",
+            "surface-region-unavailable"};
         const auto &g = snapshot.geometry;
         [events addObject:@{@"reason": @(names[reason]), @"slot": @(slot), @"time": @(timestamp),
             @"source": GFTextureReport(snapshot.source), @"destination": GFTextureReport(snapshot.destination),
@@ -175,7 +176,7 @@ static void GFRenderDiagnostic(GFRenderFailure reason, uint32_t slot, GFRenderSn
             @"commandPresent": @(snapshot.commandPresent), @"commandHasDevice": @(snapshot.commandHasDevice),
             @"commandStatus": @(snapshot.commandStatus), @"sourceChangedByStock": @(snapshot.sourceChangedByStock),
             @"commandChangedByStock": @(snapshot.commandChangedByStock), @"commandChangedByStop": @(snapshot.commandChangedByStop)}];
-        NSDictionary *report = @{@"version": @"0.1.4", @"policy": @"skip-frame-retain-replacement",
+        NSDictionary *report = @{@"version": @"0.1.5", @"policy": @"skip-frame-retain-replacement",
                                   @"events": events};
         NSData *data = [NSJSONSerialization dataWithJSONObject:report options:0 error:nil];
         [data writeToFile:@GF_FOLDER_RENDER_DIAGNOSTIC_PATH options:NSDataWritingAtomic error:nil];
@@ -209,14 +210,9 @@ static void ExecuteRender(const RenderCall &a) {
     id<MTLTexture> source = ReadObjCField(a.surface, layout.sourceTextureOffset);
     GFRenderSnapshot snapshot{};
     snapshot.geometry = geometry;
-    if (!initialCommand || !source) {
-        // Describe the failed input, before stock is allowed to change it.
-        snapshot.source = GFDescribeTexture(source);
-        GFDescribeCommand(snapshot, initialCommand);
-        RunStockPass(a);
-        GFRenderDiagnostic(!source ? GFNilSourceBeforeStock : GFNilCommandBeforeStock, route.slot, snapshot);
-        return;
-    }
+    // Pre-stock nil is not a failed frame: stock can materialize the texture
+    // and command as well as the destination. Validate only the post-stock
+    // resources; keeping these initial references is for identity comparison.
 
     // Run stock pass at scale=0 to let QuartzCore allocate and bind the destination surface.
     RunStockPass(a);
@@ -244,9 +240,12 @@ static void ExecuteRender(const RenderCall &a) {
     if (!destination.device) { fail(GFNilDestinationDevice); return; }
     if (destination.device != device) { fail(GFTextureDeviceMismatch); return; }
     if (command.device != device) { fail(GFCommandDeviceMismatch); return; }
-    if (!DimensionMatches(snapshot.source.width, snapshot.destination.width) ||
-        !DimensionMatches(snapshot.source.height, snapshot.destination.height)) {
-        fail(GFDimensionMismatch); return;
+    GFTheseusSurfaceStatus surfaceStatus = GFTheseusResolveSurface(
+        snapshot.source.width, snapshot.source.height,
+        snapshot.destination.width, snapshot.destination.height, &geometry, nullptr);
+    if (surfaceStatus != GFTheseusSurfaceLocal) {
+        fail(surfaceStatus == GFTheseusSurfaceInvalid ? GFDimensionMismatch : GFRegionUnavailable);
+        return;
     }
     // Unknown (0) is Metal's most flexible usage, not a prohibition on access.
     if (snapshot.source.usage != MTLTextureUsageUnknown &&
@@ -270,8 +269,10 @@ static void ExecuteRender(const RenderCall &a) {
     }
     // This buffer belongs to QuartzCore and may contain other plugins' work.
     // A delayed error must not disable our filter or any other live folder.
-    if (command.status == MTLCommandBufferStatusNotEnqueued ||
-        command.status == MTLCommandBufferStatusEnqueued) {
+    // Skip completion-block allocation once the bounded 8-slot success budget is full.
+    if (gDiagnosticSuccesses.load(std::memory_order_relaxed) < 8U &&
+        (command.status == MTLCommandBufferStatusNotEnqueued ||
+         command.status == MTLCommandBufferStatusEnqueued)) {
         uint32_t slot = route.slot;
         [command addCompletedHandler:^(id<MTLCommandBuffer> completed) {
             GFRenderSnapshot completedSnapshot = snapshot;

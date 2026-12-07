@@ -79,7 +79,7 @@ static double coverage(double d, double nx, double ny) {
  return d<0 ? 1-area : area;
 }
 static double shade(double d, double nx, double ny, bool dark) {
- double side=std::pow(nx*nx,3), in=coverage(d,nx,ny);
+ double side=1.0, in=coverage(d,nx,ny);
  double near=coverage(d-1,nx,ny), far=coverage(d-2,nx,ny);
  double a=(near-in)*(dark ? 0.70*side : 0.12+0.23*side)
          +(far-near)*(dark ? 0.34*side : 0.06+0.11*side);
@@ -117,10 +117,10 @@ int main() {
  // Fixed source landmarks prevent a mutually wrong helper/oracle from passing.
  if (std::abs(gfFolderPlatterShadeAlpha(0.5f,1,0,true)-0.70f)>1e-7) return 3;
  if (std::abs(gfFolderPlatterShadeAlpha(1.5f,1,0,true)-0.34f)>1e-7) return 4;
- if (std::abs(gfFolderPlatterShadeAlpha(0.5f,0,1,false)-0.12f)>1e-7) return 5;
+ if (std::abs(gfFolderPlatterShadeAlpha(0.5f,0,1,false)-0.35f)>1e-7) return 5;
  if (std::abs(gfFolderPlatterShadeAlpha(-33,0,-1,true)-0.016f)>1e-7) return 6;
  if (std::abs(gfFolderPlatterShadeAlpha(-35,1,0,false)-0.021f/std::exp(1.0f))>1e-7) return 7;
- if (gfFolderPlatterShadeAlpha(0.5f,0,1,true)!=0) return 8;
+ if (std::abs(gfFolderPlatterShadeAlpha(0.5f,0,1,true)-0.70f)>1e-7) return 8;
  for (int angle=0;angle<=72;++angle) {
    float nx=std::cos(float(angle)*3.14159265358979323846f/36.0f);
    float ny=std::sin(float(angle)*3.14159265358979323846f/36.0f);

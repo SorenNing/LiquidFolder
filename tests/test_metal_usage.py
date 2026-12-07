@@ -95,6 +95,58 @@ int main(int argc, const char **argv) {
                 (unsigned long)source.usage, (unsigned long)destination.usage, encoded);
         }
         CHECK(gpuCompleted>=4 && gpuCompleted+incompatibleRejected==6);
+        // 16px-aligned padded destination and closing zoom scale must also encode cleanly.
+        {
+            id<MTLTexture> src = texture(MTLTextureUsageShaderRead);
+            MTLTextureDescriptor *pd = [MTLTextureDescriptor
+                texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
+                width:width + 16 height:height mipmapped:NO];
+            pd.usage = MTLTextureUsageRenderTarget;
+            pd.storageMode = device.hasUnifiedMemory ? MTLStorageModeShared : MTLStorageModeManaged;
+            id<MTLTexture> paddedDst = [device newTextureWithDescriptor:pd];
+            std::vector<uint32_t> pixels(width * height, 0xff804020);
+            [src replaceRegion:MTLRegionMake2D(0, 0, width, height) mipmapLevel:0
+                     withBytes:pixels.data() bytesPerRow:width * 4];
+            id<MTLCommandBuffer> cmd = [queue commandBuffer];
+            CHECK(GFTheseusRenderToDestination(device, library, cmd, src, paddedDst, &geometry, false));
+            if (paddedDst.storageMode == MTLStorageModeManaged) {
+                id<MTLBlitCommandEncoder> blit = [cmd blitCommandEncoder];
+                [blit synchronizeResource:paddedDst]; [blit endEncoding];
+            }
+            [cmd commit]; [cmd waitUntilCompleted];
+            CHECK(cmd.status == MTLCommandBufferStatusCompleted && !cmd.error);
+            std::vector<uint32_t> out((width + 16) * height, 0);
+            [paddedDst getBytes:out.data() bytesPerRow:(width + 16) * 4
+                     fromRegion:MTLRegionMake2D(0, 0, width + 16, height) mipmapLevel:0];
+            CHECK(out[(height / 2) * (width + 16) + 8 + width / 2] != 0);
+        }
+        {
+            GFFolderGeometryState zoomGeom = GFFolderUnpackGeometryState(
+                GFFolderPackGeometryState(160.0f, 64.0f * 160.0f / 96.0f, 24.0f, 3.0f, false, false));
+            id<MTLTexture> src = texture(MTLTextureUsageShaderRead);
+            id<MTLTexture> dst = texture(MTLTextureUsageRenderTarget);
+            std::vector<uint32_t> pixels(width * height, 0xff804020);
+            [src replaceRegion:MTLRegionMake2D(0, 0, width, height) mipmapLevel:0
+                     withBytes:pixels.data() bytesPerRow:width * 4];
+            id<MTLCommandBuffer> cmd = [queue commandBuffer];
+            CHECK(GFTheseusRenderToDestination(device, library, cmd, src, dst, &zoomGeom, false));
+            [cmd commit]; [cmd waitUntilCompleted];
+            CHECK(cmd.status == MTLCommandBufferStatusCompleted && !cmd.error);
+        }
+        {
+            // Negative controls: unmapped 1px/4px slivers of 64x64pt folder must not synthesize stretched glass.
+            MTLTextureDescriptor *td = [MTLTextureDescriptor
+                texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
+                width:4 height:192 mipmapped:NO];
+            td.usage = MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget;
+            td.storageMode = device.hasUnifiedMemory ? MTLStorageModeShared : MTLStorageModeManaged;
+            id<MTLTexture> s4 = [device newTextureWithDescriptor:td];
+            id<MTLTexture> d4 = [device newTextureWithDescriptor:td];
+            GFFolderGeometryState folder64 = GFFolderUnpackGeometryState(
+                GFFolderPackGeometryState(64.0f, 64.0f, 14.375f, 3.0f, false, false));
+            id<MTLCommandBuffer> cmd = [queue commandBuffer];
+            CHECK(!GFTheseusRenderToDestination(device, library, cmd, s4, d4, &folder64, false));
+        }
         GFTheseusRendererShutdown();
         printf("PASS production Metal renderer: GPU_completed=%u incompatible_rejected=%u normalized=%u\n",
                gpuCompleted,incompatibleRejected,normalized);

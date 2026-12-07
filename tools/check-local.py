@@ -12,6 +12,7 @@ def run(label,cmd,**kwargs):
     return r.returncode==0
 run('source regression contracts',[sys.executable,'tests/test_contracts.py'])
 run('folder lighting +60% gain proof',[sys.executable,'tests/test_lighting_gain.py'])
+run('folder lighting 4-direction contour balance proof',[sys.executable,'tests/test_shade_distribution.py'])
 run('backend production-entry regression (native skipped off macOS)',[sys.executable,'tests/test_backend_lifecycle.py'])
 run('frontend direct-native-layer regression (native skipped off macOS)',[sys.executable,'tests/test_frontend_lifecycle.py'])
 with tempfile.TemporaryDirectory(prefix='gf-host-only-') as temp:

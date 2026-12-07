@@ -1,85 +1,140 @@
 {
-  "passed": false,
-  "readyForNativeCI": true,
-  "localSyntaxTimedOut": false,
-  "localSyntaxScope": "selective frontend only; no repeated renderer syntax timeout",
+  "passed": true,
+  "host": "aarch64",
   "results": [
     {
-      "label": "baseline",
+      "label": "source regression contracts",
+      "command": [
+        "/usr/bin/python3",
+        "tests/test_contracts.py"
+      ],
       "exit": 0,
-      "output": "{\n  \"baseline\": \"GlassSwitchDock 0.1.25 e51729f\",\n  \"zipSHA256\": \"d4ca417ec3bae45e734583d49f38db8f67d60adde1234257bddd0ed9b335472b\",\n  \"allOriginBytesMatchZIP\": true,\n  \"allVendorBytesMatch\": true,\n  \"backboard\": [\n    {\n      \"path\": \"backboard/Filter.plist\",\n      \"baselineSHA256\": \"1480f0ce823af1e91d86e5c574bcdeef8142490774ce5873497df822d49ff644\",\n      \"actualSHA256\": \"1480f0ce823af1e91d86e5c574bcdeef8142490774ce5873497df822d49ff644\",\n      \"prefixNormalizedEqual\": true,\n      \"diff\": \"evidence/Filter.plist.diff\"\n    },\n    {\n      \"path\": \"backboard/GFBackboardRegister.mm\",\n      \"baselineSHA256\": \"4509b71b439e874d92d5bf078c88e42e036c7d978941f88ee938d293f54ecfa8\",\n      \"actualSHA256\": \"b966b06c60eaf365a22faea9cc7bd19da54a9384e886fb768ba6975a3428d139\",\n      \"prefixNormalizedEqual\": false,\n      \"diff\": \"evidence/GFBackboardRegister.mm.diff\"\n    },\n    {\n      \"path\": \"backboard/GFBackboardRender.h\",\n      \"baselineSHA256\": \"e564c8c15ba0b24e6f291f119342220f6a434bbb5b682b01014b787a6ef688a5\",\n      \"actualSHA256\": \"45374a86579aea056f26ee7c74e83cd669992d8a87ce7e741ce061df19f38946\",\n      \"prefixNormalizedEqual\": false,\n      \"diff\": \"evidence/GFBackboardRender.h.diff\"\n    },\n    {\n      \"path\": \"backboard/GFBackboardRender.mm\",\n      \"baselineSHA256\": \"599ae3c94d6e99c787b5a85b5b35138e2937d46b9f009127290ec072803c2a2a\",\n      \"actualSHA256\": \"a66f915fc964814a4634db7d88575942b3d2e41dc9eef70e76555ef203f088d4\",\n      \"prefixNormalizedEqual\": false,\n      \"diff\": \"evidence/GFBackboardRender.mm.diff\"\n    },\n    {\n      \"path\": \"backboard/GFBackboardResolver.h\",\n      \"baselineSHA256\": \"95bd1d8a03d5fba47c78491dad963d008306cdce9c4605de989d6718ba18b1cb\",\n      \"actualSHA256\": \"ce603f6a86c75e9efda245367d77dee6fcfbd20b0337b16d1f7fcc127c81c6c6\",\n      \"prefixNormalizedEqual\": true,\n      \"diff\": \"evidence/GFBackboardResolver.h.diff\"\n    },\n    {\n      \"path\": \"backboard/GFBackboardResolver.mm\",\n      \"baselineSHA256\": \"39d55f3ccdbaa77ef1465bf22ad7bc3b939fa0c8afe5c88da93eed9b6316ae74\",\n      \"actualSHA256\": \"c4fb53345931f8eafedc355357a776f9732d2424f28b55b4f39b1f1b825b3565\",\n      \"prefixNormalizedEqual\": true,\n      \"diff\": \"evidence/GFBackboardResolver.mm.diff\"\n    },\n    {\n      \"path\": \"backboard/GFTheseusClearRenderer.h\",\n      \"baselineSHA256\": \"809d9c8ff7ca91f36a56ccc0334c78045cdf4e65d598fb2818603411b976d9a0\",\n      \"actualSHA256\": \"118d9f466ff6e450a8ab1853f890ffcfc5ba183ec80093fc165d080fea3e559c\",\n      \"prefixNormalizedEqual\": true,\n      \"diff\": \"evidence/GFTheseusClearRenderer.h.diff\"\n    },\n    {\n      \"path\": \"backboard/GFTheseusClearRenderer.mm\",\n      \"baselineSHA256\": \"42645edbd9d649fa849858dea355491e1b5f9563a4d6a341ad7d5d0eba28d641\",\n      \"actualSHA256\": \"1c4ec52544a472d2a9d8724a5cebffa43c3a3bfd5d76b0ccb364f15b9af3cf7f\",\n      \"prefixNormalizedEqual\": false,\n      \"diff\": \"evidence/GFTheseusClearRenderer.mm.diff\"\n    }\n  ]\n}\n"
+      "output": "test_backend_failure_keeps_replacement (__main__.Contracts.test_backend_failure_keeps_replacement) ... ok\ntest_default_does_not_build (__main__.Contracts.test_default_does_not_build) ... ok\ntest_direct_unambiguous_material (__main__.Contracts.test_direct_unambiguous_material) ... ok\ntest_exact_folder_and_library_target_classes (__main__.Contracts.test_exact_folder_and_library_target_classes) ... ok\ntest_geometry_dirty_and_notify_check (__main__.Contracts.test_geometry_dirty_and_notify_check) ... ok\ntest_half_resolution_native_final (__main__.Contracts.test_half_resolution_native_final) ... ok\ntest_injection_filters_exact (__main__.Contracts.test_injection_filters_exact) ... ok\ntest_manual_workflow_only_and_no_retry (__main__.Contracts.test_manual_workflow_only_and_no_retry) ... ok\ntest_names_authorship_and_no_extra_features (__main__.Contracts.test_names_authorship_and_no_extra_features) ... ok\ntest_no_new_capture_or_resident_poll (__main__.Contracts.test_no_new_capture_or_resident_poll) ... ok\ntest_no_parent_imp_mutation (__main__.Contracts.test_no_parent_imp_mutation) ... ok\ntest_original_geometry_and_animation_untouched (__main__.Contracts.test_original_geometry_and_animation_untouched) ... ok\ntest_package_parser_rejects_fake_unsigned_macho (__main__.Contracts.test_package_parser_rejects_fake_unsigned_macho) ... ok\ntest_python_parse_without_execution (__main__.Contracts.test_python_parse_without_execution) ... ok\ntest_radius_is_standard_confirmed_or_fallback (__main__.Contracts.test_radius_is_standard_confirmed_or_fallback) ... ok\ntest_slot_lifetime_is_reclaimed (__main__.Contracts.test_slot_lifetime_is_reclaimed) ... ok\ntest_vendor_and_optics_proof_is_current (__main__.Contracts.test_vendor_and_optics_proof_is_current) ... ok\n\n----------------------------------------------------------------------\nRan 17 tests in 0.620s\n\nOK\n"
     },
     {
-      "label": "test_contracts",
+      "label": "folder lighting +60% gain proof",
+      "command": [
+        "/usr/bin/python3",
+        "tests/test_lighting_gain.py"
+      ],
       "exit": 0,
-      "output": "test_backend_failure_keeps_replacement (__main__.Contracts.test_backend_failure_keeps_replacement) ... ok\ntest_default_does_not_build (__main__.Contracts.test_default_does_not_build) ... ok\ntest_direct_unambiguous_material (__main__.Contracts.test_direct_unambiguous_material) ... ok\ntest_exact_folder_and_library_target_classes (__main__.Contracts.test_exact_folder_and_library_target_classes) ... ok\ntest_geometry_dirty_and_notify_check (__main__.Contracts.test_geometry_dirty_and_notify_check) ... ok\ntest_half_resolution_native_final (__main__.Contracts.test_half_resolution_native_final) ... ok\ntest_injection_filters_exact (__main__.Contracts.test_injection_filters_exact) ... ok\ntest_manual_workflow_only_and_no_retry (__main__.Contracts.test_manual_workflow_only_and_no_retry) ... ok\ntest_names_authorship_and_no_extra_features (__main__.Contracts.test_names_authorship_and_no_extra_features) ... ok\ntest_no_new_capture_or_resident_poll (__main__.Contracts.test_no_new_capture_or_resident_poll) ... ok\ntest_no_parent_imp_mutation (__main__.Contracts.test_no_parent_imp_mutation) ... ok\ntest_original_geometry_and_animation_untouched (__main__.Contracts.test_original_geometry_and_animation_untouched) ... ok\ntest_package_parser_rejects_fake_unsigned_macho (__main__.Contracts.test_package_parser_rejects_fake_unsigned_macho) ... ok\ntest_python_parse_without_execution (__main__.Contracts.test_python_parse_without_execution) ... ok\ntest_radius_is_standard_confirmed_or_fallback (__main__.Contracts.test_radius_is_standard_confirmed_or_fallback) ... ok\ntest_slot_lifetime_is_reclaimed (__main__.Contracts.test_slot_lifetime_is_reclaimed) ... ok\ntest_vendor_and_optics_proof_is_current (__main__.Contracts.test_vendor_and_optics_proof_is_current) ... ok\n\n----------------------------------------------------------------------\nRan 17 tests in 0.700s\n\nOK\n"
+      "output": "test_active_native_branch_uses_gain (__main__.LightingGain.test_active_native_branch_uses_gain) ... ok\ntest_exact_patch_scope_and_inverse (__main__.LightingGain.test_exact_patch_scope_and_inverse) ... ok\ntest_real_helper_host_execution (__main__.LightingGain.test_real_helper_host_execution) ... LIGHTING_GAIN_OK samples=200001 gain=2.88 zero_preserved=1\nPLATTER_SHADE_OK samples=86140 AA=1 units=physical_px gain_once=1\n\nok\n\n----------------------------------------------------------------------\nRan 3 tests in 10.863s\n\nOK\n"
     },
     {
-      "label": "test_frontend_lifecycle",
+      "label": "folder lighting 4-direction contour balance proof",
+      "command": [
+        "/usr/bin/python3",
+        "tests/test_shade_distribution.py"
+      ],
       "exit": 0,
-      "output": "test_direct_layer_contract (__main__.Frontend.test_direct_layer_contract) ... ok\ntest_native_core_on_macos (__main__.Frontend.test_native_core_on_macos) ... skipped 'macOS Foundation/QuartzCore execution unavailable on Linux'\n\n----------------------------------------------------------------------\nRan 2 tests in 0.005s\n\nOK (skipped=1)\n"
+      "output": "test_production_curve_and_legacy_negative_control (__main__.ShadeDistribution.test_production_curve_and_legacy_negative_control) ... SHADE_DISTRIBUTION_OK checks=57796 angular_normals=720 themes=2 legacy_rejected=4\nBAND_ALPHA light=0.35,0.17 dark=0.70,0.34 four_directions=equal gain=2.88\n\nok\n\n----------------------------------------------------------------------\nRan 1 test in 6.848s\n\nOK\n"
     },
     {
-      "label": "test_backend_lifecycle",
+      "label": "backend production-entry regression (native skipped off macOS)",
+      "command": [
+        "/usr/bin/python3",
+        "tests/test_backend_lifecycle.py"
+      ],
       "exit": 0,
-      "output": "test_fixture_generation_and_coverage (__main__.BackendLifecycle.test_fixture_generation_and_coverage) ... ok\ntest_frame_failures_cannot_disable_backend_or_publish_ready (__main__.BackendLifecycle.test_frame_failures_cannot_disable_backend_or_publish_ready) ... ok\ntest_native_execute_render_recovery (__main__.BackendLifecycle.test_native_execute_render_recovery) ... skipped 'SKIP: native Objective-C++ execution requires Darwin/macOS Foundation, Metal and the Apple SDK; Linux cannot execute MacFoundation. Static contracts and fixture generation still run.'\ntest_retired_geometry_is_stock_only_before_metal_validation (__main__.BackendLifecycle.test_retired_geometry_is_stock_only_before_metal_validation) ... ok\ntest_unknown_usage_and_bounded_scalar_diagnostics (__main__.BackendLifecycle.test_unknown_usage_and_bounded_scalar_diagnostics) ... ok\n\n----------------------------------------------------------------------\nRan 5 tests in 0.088s\n\nOK (skipped=1)\n"
+      "output": "test_cpu_extracted_production_mapping_and_uniforms (__main__.BackendLifecycle.test_cpu_extracted_production_mapping_and_uniforms) ... PASS CPU production surface: full status=2\nPASS CPU production surface: padded_dst_16px status=2\nPASS CPU production surface: closing_zoom_scale status=2\nPASS CPU production surface: deep_closing_zoom status=2\nPASS CPU production surface: local_1px status=2\nPASS CPU production surface: local_4px status=2\nPASS CPU production surface: device_1px_missing_region status=1\nPASS CPU production surface: device_4px_missing_region status=1\nPASS CPU production surface: device_1_to_full status=1\nPASS CPU production surface: thin_mismatch_previously_allowed status=1\nPASS CPU production surface: full_mismatch_previously_allowed status=1\nPASS CPU production surface: unrelated_shape status=1\nPASS CPU production surface: unknown_uniform_downscale status=1\nPASS CPU production surface: zero_source status=0\nPASS CPU production surface: zero_destination status=0\nPASS CPU production surface: overflow status=0\nPASS CPU extracted production mapping/uniforms: positive/negative numeric cases\nok\ntest_fixture_generation_and_coverage (__main__.BackendLifecycle.test_fixture_generation_and_coverage) ... ok\ntest_frame_failures_cannot_disable_backend_or_publish_ready (__main__.BackendLifecycle.test_frame_failures_cannot_disable_backend_or_publish_ready) ... ok\ntest_native_execute_render_recovery (__main__.BackendLifecycle.test_native_execute_render_recovery) ... skipped 'SKIP: native Objective-C++ execution requires Darwin/macOS Foundation, Metal and the Apple SDK; Linux cannot execute MacFoundation. Static contracts and fixture generation still run.'\ntest_retired_geometry_is_stock_only_before_metal_validation (__main__.BackendLifecycle.test_retired_geometry_is_stock_only_before_metal_validation) ... ok\ntest_unknown_usage_and_bounded_scalar_diagnostics (__main__.BackendLifecycle.test_unknown_usage_and_bounded_scalar_diagnostics) ... ok\n\n----------------------------------------------------------------------\nRan 6 tests in 8.372s\n\nOK (skipped=1)\n"
     },
     {
-      "label": "test_lighting_gain",
+      "label": "frontend direct-native-layer regression (native skipped off macOS)",
+      "command": [
+        "/usr/bin/python3",
+        "tests/test_frontend_lifecycle.py"
+      ],
       "exit": 0,
-      "output": "test_active_native_branch_uses_gain (__main__.LightingGain.test_active_native_branch_uses_gain) ... ok\ntest_exact_patch_scope_and_inverse (__main__.LightingGain.test_exact_patch_scope_and_inverse) ... ok\ntest_real_helper_host_execution (__main__.LightingGain.test_real_helper_host_execution) ... LIGHTING_GAIN_OK samples=200001 gain=2.88 zero_preserved=1\nPLATTER_SHADE_OK samples=86140 AA=1 units=physical_px gain_once=1\n\nok\n\n----------------------------------------------------------------------\nRan 3 tests in 7.187s\n\nOK\n"
+      "output": "test_direct_layer_contract (__main__.Frontend.test_direct_layer_contract) ... ok\ntest_native_core_on_macos (__main__.Frontend.test_native_core_on_macos) ... skipped 'macOS Foundation/QuartzCore execution unavailable on Linux'\n\n----------------------------------------------------------------------\nRan 2 tests in 0.006s\n\nOK (skipped=1)\n"
     },
     {
-      "label": "test_metal_usage",
-      "exit": 0,
-      "output": "test_fixture_uses_production_renderer_and_shader_generator (__main__.MetalUsage.test_fixture_uses_production_renderer_and_shader_generator) ... ok\ntest_real_metal_default_usage (__main__.MetalUsage.test_real_metal_default_usage) ... skipped 'Real Metal execution requires macOS and Apple SDK'\n\n----------------------------------------------------------------------\nRan 2 tests in 0.003s\n\nOK (skipped=1)\n"
-    },
-    {
-      "label": "diff-check",
+      "label": "HOST portable test executable (NOT iOS codegen)",
+      "command": [
+        "g++",
+        "-std=c++17",
+        "-O0",
+        "-Isrc",
+        "tests/portable.cpp",
+        "-o",
+        "/tmp/gf-host-only-0nwj9n2q/portable-test"
+      ],
       "exit": 0,
       "output": ""
     },
     {
-      "label": "emit-frontend",
+      "label": "HOST portable lifecycle and geometry execution",
+      "command": [
+        "/tmp/gf-host-only-0nwj9n2q/portable-test"
+      ],
       "exit": 0,
-      "output": "Emitted /var/minis/workspace/liquidfolder-014-preflight/frontend.mm\n"
+      "output": "PASS: 5000 geometry roundtrips; invalid values; 512 simultaneous isolated slots; capacity fail-closed; 100000 reclaimed lifetimes\n"
+    },
+    {
+      "label": "C headers syntax and declaration order",
+      "command": [
+        "clang",
+        "-x",
+        "c",
+        "-std=c11",
+        "-fsyntax-only",
+        "-Werror=implicit-function-declaration",
+        "-Isrc",
+        "-"
+      ],
+      "exit": 0,
+      "output": ""
+    },
+    {
+      "label": "iOS ARM64 and ARM64E syntax only",
+      "command": [
+        "/usr/bin/python3",
+        "tools/check-syntax.py"
+      ],
+      "exit": 0,
+      "output": "CHECK arm64 src/GFFolder.mm\nCHECK arm64 backboard/GFBackboardRegister.mm\nCHECK arm64 backboard/GFBackboardRender.mm\nCHECK arm64 backboard/GFBackboardResolver.mm\nCHECK arm64 backboard/GFTheseusClearRenderer.mm\nCHECK arm64e src/GFFolder.mm\nCHECK arm64e backboard/GFBackboardRegister.mm\nCHECK arm64e backboard/GFBackboardRender.mm\nCHECK arm64e backboard/GFBackboardResolver.mm\nCHECK arm64e backboard/GFTheseusClearRenderer.mm\narm64 src/GFFolder.mm 0\n\narm64 backboard/GFBackboardRegister.mm 0\n\narm64 backboard/GFBackboardRender.mm 0\n\narm64 backboard/GFBackboardResolver.mm 0\n\narm64 backboard/GFTheseusClearRenderer.mm 0\n\narm64e src/GFFolder.mm 0\n\narm64e backboard/GFBackboardRegister.mm 0\n\narm64e backboard/GFBackboardRender.mm 0\n\narm64e backboard/GFBackboardResolver.mm 0\n\narm64e backboard/GFTheseusClearRenderer.mm 0\n\n"
     }
   ],
   "sourceSHA256": {
     "src/Filter.plist": "e7dc57a8e03d8bfbdcc532669806e91849452e5974645aad9dffde2d6e2a90d5",
-    "src/GFFolder.mm": "3ea316f91b897025844360d700609093c1e958a470c02620492b2cc64cc08552",
+    "src/GFFolder.mm": "39452486293375340a5ba6da38282005accca0d7f173282924a65f58c4d32193",
     "src/GFFolderIPC.h": "b5a5717c81245964dcffb8294330b99cb8bd1700bdfaa6a042c5b618d5a21af4",
     "src/GFFolderSlots.h": "7ea8bb13a87f03080dc9d5c6ed9429407798308acd812eb32a4e51765ca7deef",
     "backboard/Filter.plist": "1480f0ce823af1e91d86e5c574bcdeef8142490774ce5873497df822d49ff644",
-    "backboard/GFBackboardRegister.mm": "b966b06c60eaf365a22faea9cc7bd19da54a9384e886fb768ba6975a3428d139",
+    "backboard/GFBackboardRegister.mm": "085a4948e8daa87b4fbf2b88a067b3215387cb8a75add8a4a697758484d8203b",
     "backboard/GFBackboardRender.h": "45374a86579aea056f26ee7c74e83cd669992d8a87ce7e741ce061df19f38946",
-    "backboard/GFBackboardRender.mm": "a66f915fc964814a4634db7d88575942b3d2e41dc9eef70e76555ef203f088d4",
+    "backboard/GFBackboardRender.mm": "e50d58e57fa75dae4777d95e964dd574f2a77df3434fff4bee8d5cf5a792f31b",
     "backboard/GFBackboardResolver.h": "ce603f6a86c75e9efda245367d77dee6fcfbd20b0337b16d1f7fcc127c81c6c6",
     "backboard/GFBackboardResolver.mm": "c4fb53345931f8eafedc355357a776f9732d2424f28b55b4f39b1f1b825b3565",
-    "backboard/GFTheseusClearRenderer.h": "118d9f466ff6e450a8ab1853f890ffcfc5ba183ec80093fc165d080fea3e559c",
-    "backboard/GFTheseusClearRenderer.mm": "1c4ec52544a472d2a9d8724a5cebffa43c3a3bfd5d76b0ccb364f15b9af3cf7f",
+    "backboard/GFBackboardRouteTable.h": "052a2dc5bc5b6bf981707d57614978bb19643d69ff53b7ce77796513a724fe11",
+    "backboard/GFExactCache.h": "f3cb5579d0d6980a7698dc7785766d49499f6b5f87e3e8ca7945b3a5231d6619",
+    "backboard/GFTheseusClearRenderer.h": "91bbf059862672ee0e341953b11882f6f5e6905348ef2b65b052003f5387ab84",
+    "backboard/GFTheseusClearRenderer.mm": "0358b9a94b0749de931ce27201fca689ff8ca80825c1c2c10c8a4b84825845f4",
     "tools/audit-baseline.py": "3ccd567926828416bb7ffd1509c002a16e3b1618b5ccb7baf52877f4d35889b1",
     "tools/build-manual.py": "468c7c87ba9f092c0c545846b9c7607df47044880fbabf5ad6ebdeda1ff5bdf7",
-    "tools/check-local.py": "9b7db92a87609bd62c25dd3e71170348c0bff38f60019b2a8ff5407138b0e756",
-    "tools/check-syntax.py": "b4acb033ae4daa147fbf27d00708b8452c5c865fa550fc5587848b41c0da787f",
-    "tools/folder-lighting.py": "b109788d1c22722daab4d0e6c000666384df5d95ff015291045bd6313d964ad4",
+    "tools/check-local.py": "b0d5ddf5ec39643e63666d87566eda017fb21d8da29801db8ffdb04bcd1525d1",
+    "tools/check-syntax.py": "4bf42df6073788906e6bb42d5aca133a9c5e8c7517b98073e9dcc71d85821cba",
+    "tools/folder-lighting.py": "738794d4e5dd69bf8d063042d7074c7fe4f4a211abd737928e5c35391e76d637",
     "tools/mkdeb.py": "e77a5dc9bc1a29c0e5185f2d1def727f9acb1b49f720fe9f323e8c21ecb6cce4",
     "tools/verify-package.py": "11576a2156eb8a4a6acb646d58fc49bf20e10f3cf77cf771973bf04358c85aad",
     "tests/portable.cpp": "cd87838f86245a0a8402fdc02ea5f9ef63818c7dbff83e8bc4b386503a900e92",
-    "tests/test_backend_lifecycle.py": "17a943353c773b5fdbfa81a4aaf5806a9b3d7a5469cefbdb87a8631582498b0b",
-    "tests/test_contracts.py": "efe3ac11b0b1c750c907b037164a46fdf99d86735836f6878684969ff2698da4",
-    "tests/test_frontend_lifecycle.py": "69856fcc3919a8686e14d045efa80da0e1f695157ea90cbe5595ebd1f1fa2315",
-    "tests/test_lighting_gain.py": "6351d97752eb93c2dd87e79fa1400b33f0f6c2af1bf1aa6a37ac3445c75845bc",
-    "tests/test_metal_usage.py": "b9e6c7ac3c156d7fd787e313a9ee03c87e3aad2a5cfb2f9f9c501e4b9d392444",
-    ".github/workflows/build-manual.yml": "592b78dffbaf17341bde640058fefaae70c1a1d91a36c838b4cf4a8be8abd5db",
-    "packaging/config.json": "816fb7d87d8fdaaf76b655e4300e2a2053d45c1702ca49f1d58a3ba3c42a0193",
+    "tests/test_backend_lifecycle.py": "9ae306f4d947f5f712bda9456b5931e024cd7aece4b25bbafa2f9c43a0ddaae0",
+    "tests/test_contracts.py": "9015d72b55f5d822de79bf3ee21892ad9bfaf90d6c2a66dd6d4c1a650a3283ad",
+    "tests/test_frontend_lifecycle.py": "55ae1b86c520fcd3b7fdda004053e3b6a430b6ed739b2c38d1d138b887331253",
+    "tests/test_lighting_gain.py": "f56364144fb4e66cc0e87806a2ef82030ba381bb11e57e42f2e2493f99d4e1fb",
+    "tests/test_metal_usage.py": "dc4504a69311c5fa60b5b8c8089d52d9b917ff7b4a8ed88db1a7770520cac439",
+    "tests/test_shade_distribution.py": "4d79ffcdad881872ae437b8f793f3a0bd67112a3d284ef0b5363dd4f1b2d2a81",
+    ".github/workflows/build-manual.yml": "0549f5e78dd3e835624e1a3247eab0b21c960966539d9bc44c268b994bb010fe",
+    "packaging/config.json": "58ca98eb68ba45b201471b877b0d0730035f06b97b24743384fec15c449a35f0",
     "packaging/include/roothide/LICENSE": "6fcda17dfab9672260e928a0c0917f055b9ee458d5fbf652abc58f61d0267d3c",
     "packaging/include/roothide/roothide.h": "086e3d87f45c43e705d50b5b095380d5d307fcf667e0b0259698e9b4f0dd833f",
     "packaging/stubs/PROVENANCE.md": "dd70576db09764522baa77ed9c9e36db7662e6bc488189c3dcd128108c96ee17",
     "packaging/stubs/libroothide.tbd": "8ccabcadbc130df69c40a89a482751845d332e479be340e0e3776c92b289181a"
   },
-  "nativeExecution": false,
-  "metalExecution": false,
-  "deviceTested": false,
-  "note": "Portable/source tests pass; Linux skips native fixtures/Metal. Native compile and regression gates mandatory in this single CI dispatch. Post-CI test-only fix: allow driver-normalized usage; no native GPU rerun, previous run failed before production package compilation."
+  "iosObjectCompilation": false,
+  "iosLinking": false,
+  "metalCompilation": false,
+  "debBuilt": false,
+  "hostPortableExecutableOnly": true,
+  "workflowDispatched": false,
+  "deviceTested": false
 }

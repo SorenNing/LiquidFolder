@@ -47,6 +47,7 @@ jobs:
           python3 tests/test_backend_lifecycle.py
           python3 tests/test_frontend_lifecycle.py
           python3 tests/test_lighting_gain.py
+          python3 tests/test_shade_distribution.py
           python3 tests/test_metal_usage.py
       - name: Native Apple clang build and strict package validation
         env:

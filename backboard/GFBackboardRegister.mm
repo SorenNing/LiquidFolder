@@ -3,6 +3,7 @@
 #import <os/lock.h>
 #include "GFBackboardResolver.h"
 #include "GFBackboardRender.h"
+#include "GFBackboardRouteTable.h"
 #include "GFFolderIPC.h"
 #include <dlfcn.h>
 #include <fcntl.h>
@@ -13,8 +14,6 @@
 #include <sys/sysctl.h>
 #include <time.h>
 #include <unistd.h>
-#include <unordered_map>
-#include <unordered_set>
 
 namespace {
 
@@ -41,7 +40,8 @@ struct IdentityProbeRecord {
 static_assert(sizeof(IdentityProbeRecord) == 24, "IdentityProbeRecord size");
 
 static GFBackboardResolvedSymbols gSymbols{};
-static os_unfair_lock gRouteLock = OS_UNFAIR_LOCK_INIT;
+static GFBackboardRouteTable gRoutes;
+static size_t gRegisteredRouteCount = 0;
 static bool gInstalled = false;
 static bool gHooksAttempted = false;
 static bool gHooksInstalled = false;
@@ -52,16 +52,6 @@ static GFGaussianRender13Fn gPreviousRender13 = nullptr;
 static GFGaussianRender14Fn gPreviousRender14 = nullptr;
 static GFHookFn gHookFn = nullptr;
 static int gReadyToken = -1;
-
-static std::unordered_map<uint32_t, GFBackboardRoute> &RouteMap(void) {
-    static auto *map = new std::unordered_map<uint32_t, GFBackboardRoute>();
-    return *map;
-}
-
-static std::unordered_set<uint32_t> &RegisteredAtoms(void) {
-    static auto *set = new std::unordered_set<uint32_t>();
-    return *set;
-}
 
 static void RegisterFilters(void);
 
@@ -186,21 +176,12 @@ static uint32_t ReadFilterAtom(void *filter) {
 }
 
 static bool IsOurFilter(void *filter) {
-    uint32_t atom = ReadFilterAtom(filter);
-    os_unfair_lock_lock(&gRouteLock);
-    bool found = RegisteredAtoms().find(atom) != RegisteredAtoms().end();
-    os_unfair_lock_unlock(&gRouteLock);
-    return found;
+    return gRoutes.lookup(ReadFilterAtom(filter));
 }
 
 static bool LookupRoute(uint32_t atom, GFBackboardRoute *outRoute) {
     if (!outRoute) return false;
-    os_unfair_lock_lock(&gRouteLock);
-    auto it = RouteMap().find(atom);
-    bool ok = (it != RouteMap().end());
-    if (ok) *outRoute = it->second;
-    os_unfair_lock_unlock(&gRouteLock);
-    return ok;
+    return gRoutes.lookup(atom, &outRoute->slot, &outRoute->isDark);
 }
 
 static uintptr_t HookedIdentity(void *self, void *filter) {
@@ -273,11 +254,11 @@ static void AddFilterName(const char *name, const void *descriptor, GFBackboardR
     if (!name || !descriptor || !gSymbols.internAtom || !gSymbols.addFilter) return;
     uint32_t atom = gSymbols.internAtom(name);
     if (!atom) return;
-    os_unfair_lock_lock(&gRouteLock);
-    RouteMap()[atom] = route;
-    bool isNew = RegisteredAtoms().insert(atom).second;
-    os_unfair_lock_unlock(&gRouteLock);
-    if (isNew) gSymbols.addFilter(atom, descriptor);
+    bool isNew = false;
+    if (gRoutes.insert(atom, route.slot, route.isDark, &isNew) && isNew) {
+        ++gRegisteredRouteCount;
+        gSymbols.addFilter(atom, descriptor);
+    }
 }
 
 static void RegisterFilters(void) {
@@ -323,9 +304,7 @@ static void RegisterFilters(void) {
         }
     }
 
-    os_unfair_lock_lock(&gRouteLock);
-    bool complete = RouteMap().size() == (size_t)GF_FOLDER_MAX_SLOTS * 4;
-    os_unfair_lock_unlock(&gRouteLock);
+    bool complete = gRegisteredRouteCount == (size_t)GF_FOLDER_MAX_SLOTS * 4;
     if (!complete) { PublishReadyState(GF_FOLDER_READY_OFF, false); return; }
     gInstalled = true;
     PublishReadyState(gIdentityHooked ? GF_FOLDER_READY_IDENTITY_HOOKED : GF_FOLDER_READY_PROBE_FALLBACK,

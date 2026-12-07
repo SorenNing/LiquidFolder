@@ -20,10 +20,10 @@ with tempfile.TemporaryDirectory(prefix='gf-syntax-') as temp:
             cmd=['clang++','-target',arch+'-apple-ios15.0','-isysroot',str(sdk),'-std=c++17','-stdlib=libc++','-fobjc-arc','-fblocks','-fsyntax-only','-Werror=implicit-function-declaration','-Werror=return-type','-I'+str(P/'src'),'-I'+str(P/'backboard'),'-I'+temp,str(source)]
             print('CHECK',arch,str(source.relative_to(P)),flush=True)
             try:
-                r=subprocess.run(cmd,text=True,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=60)
+                r=subprocess.run(cmd,text=True,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=120)
                 code,output=r.returncode,r.stdout
             except subprocess.TimeoutExpired:
-                code,output=124,'Syntax check timed out after 60s; not a pass'
+                code,output=124,'Syntax check timed out after 120s; not a pass'
             results.append({'source':str(source.relative_to(P)),'target':arch,'exit':code,'output':output,'command':cmd})
 report={'scope':'changed translation units only' if changedOnly else 'all translation units','mode':'syntax-only, no object/link/Metal/deb','sdk':str(sdk),'results':results,'passed':all(r['exit']==0 for r in results),'nativeUIKitExecuted':False,'MetalCompiled':False,'debBuilt':False}
 (P/'evidence/syntax.json').write_text(json.dumps(report,indent=2)+'\n')

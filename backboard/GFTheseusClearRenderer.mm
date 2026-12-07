@@ -1,4 +1,5 @@
 #import "GFTheseusClearRenderer.h"
+#include "GFExactCache.h"
 #import <os/lock.h>
 #include <math.h>
 #include <string.h>
@@ -37,6 +38,27 @@ struct CachedWeights {
     id<MTLBuffer> buffer;
 };
 
+struct RenderUniformSet {
+    GFTheseusGlassParams glass;
+    int32_t detailRadius, coarseRadius;
+    float detailSigma, coarseSigma;
+};
+
+static RenderUniformSet BuildRenderUniformSet(const GFRenderUniformKey &key) {
+    RenderUniformSet value{};
+    GFTheseusComputeBlurSpec(key.blurScale, &value.detailRadius, &value.detailSigma,
+                             &value.coarseRadius, &value.coarseSigma);
+    GFTheseusBuildClearParams(key.width, key.height, key.radius, key.scale,
+                              key.isDark, key.continuousCapsule, true, &value.glass);
+    return value;
+}
+
+static GFExactCache<GFRenderUniformKey, RenderUniformSet, 16> gUniformCache;
+static PipelineSet gLastPipelines{};
+static id<MTLLibrary> gPipelineLibrary = nil;
+static MTLPixelFormat gLastScratchFormat = MTLPixelFormatInvalid;
+static MTLPixelFormat gLastDestFormat = MTLPixelFormatInvalid;
+
 static os_unfair_lock gRenderLock = OS_UNFAIR_LOCK_INIT;
 static id<MTLDevice> gDevice = nil;
 static id<MTLLibrary> gEmbeddedLibrary = nil;
@@ -53,7 +75,7 @@ static constexpr float kBlurSoftnessPt = 0.33f;
 static constexpr float kClearFullBlurSigmaPt = 1.31f;
 static constexpr float kClearDetailShare = 0.5f;
 static constexpr float kClearCoarseShare = 1.0f;
-static constexpr size_t kMaxPooledTextures = 16;
+static constexpr size_t kMaxPooledTextures = 48;
 
 static void ResetDeviceCacheLocked(id<MTLDevice> device) {
     if (gDevice == device) return;
@@ -63,6 +85,10 @@ static void ResetDeviceCacheLocked(id<MTLDevice> device) {
     gQuadBuffer = nil;
     gClear1x1 = nil;
     gPipelinesByFormat = [NSMutableDictionary dictionary];
+    gUniformCache.clear();
+    gLastPipelines = {};
+    gPipelineLibrary = nil;
+    gLastScratchFormat = gLastDestFormat = MTLPixelFormatInvalid;
     if (!gTexturePool) gTexturePool = new std::vector<PooledTexture>();
     gTexturePool->clear();
     gPoolFrameSeq = 0;
@@ -126,6 +152,15 @@ static bool EnsurePipelinesLocked(id<MTLDevice> device,
                                   MTLPixelFormat destFormat,
                                   PipelineSet *outSet) {
     if (!library || scratchFormat == MTLPixelFormatInvalid || destFormat == MTLPixelFormatInvalid) return false;
+    if (gPipelineLibrary != library) {
+        gPipelineLibrary = library;
+        gPipelinesByFormat = [NSMutableDictionary dictionary];
+        gLastPipelines = {};
+    }
+    if (gLastPipelines.composite && gLastScratchFormat == scratchFormat && gLastDestFormat == destFormat) {
+        *outSet = gLastPipelines;
+        return true;
+    }
     if (!gPipelinesByFormat) gPipelinesByFormat = [NSMutableDictionary dictionary];
 
     auto getBlur = [&](MTLPixelFormat fmt) -> NSArray * {
@@ -183,6 +218,9 @@ static bool EnsurePipelinesLocked(id<MTLDevice> device,
     outSet->blurH = blurPair[0];
     outSet->blurV = blurPair[1];
     outSet->composite = comp;
+    gLastPipelines = *outSet;
+    gLastScratchFormat = scratchFormat;
+    gLastDestFormat = destFormat;
     return true;
 }
 
@@ -453,18 +491,15 @@ BOOL GFTheseusRenderToDestination(id<MTLDevice> device,
     NSUInteger srcH = sourceTexture.height;
     NSUInteger dstW = destinationTexture.width;
     NSUInteger dstH = destinationTexture.height;
-    if (srcW < 2 || srcH < 2 || dstW < 2 || dstH < 2) return NO;
+    GFTheseusSurfaceMapping mapping{};
+    if (GFTheseusResolveSurface(srcW, srcH, dstW, dstH, geometry, &mapping) !=
+        GFTheseusSurfaceLocal) return NO;
 
-    float vpW = (float)(srcW < dstW ? srcW : dstW);
-    float vpH = (float)(srcH < dstH ? srcH : dstH);
-
-    float pixelsPerPoint = 3.0f;
-    float radiusPt = fminf(vpW, vpH) / 3.0f * 0.35f;
+    float vpW = mapping.widthPx, vpH = mapping.heightPx;
+    float pixelsPerPoint = mapping.pixelsPerPoint;
+    float radiusPt = fminf(vpW, vpH) / pixelsPerPoint * 0.35f;
     bool continuousCapsule = false;
-    if (geometry && geometry->valid && geometry->widthPt >= 1.0f && geometry->heightPt >= 1.0f) {
-        float sx = vpW / geometry->widthPt;
-        float sy = vpH / geometry->heightPt;
-        pixelsPerPoint = fminf(fmaxf(0.5f * (sx + sy), 0.5f), 4.0f);
+    if (geometry && geometry->valid) {
         radiusPt = geometry->cornerRadiusPt;
         continuousCapsule = geometry->continuousCapsule;
     }
@@ -477,13 +512,10 @@ BOOL GFTheseusRenderToDestination(id<MTLDevice> device,
     float blurScaleY = (float)blurH / (float)srcH;
     float blurPixelsPerPoint = pixelsPerPoint * 0.5f * (blurScaleX + blurScaleY);
 
-    int32_t detailRadius = 1, coarseRadius = 1;
-    float detailSigmaPx = 1.0f, coarseSigmaPx = 1.0f;
-    GFTheseusComputeBlurSpec(blurPixelsPerPoint, &detailRadius, &detailSigmaPx, &coarseRadius, &coarseSigmaPx);
-
     MTLPixelFormat destFormat = destinationTexture.pixelFormat;
     MTLPixelFormat scratchFormat = destFormat;
 
+    RenderUniformSet uniforms{};
     PipelineSet pipes{};
     id<MTLBuffer> quadBuffer = nil;
     id<MTLTexture> clearTex = nil;
@@ -513,8 +545,11 @@ BOOL GFTheseusRenderToDestination(id<MTLDevice> device,
             for (auto &slot : *gTexturePool) if (slot.texture == scratchA) { slot.inUse = false; break; }
             return NO;
         }
-        detailWeights = WeightsBufferLocked(device, detailRadius, detailSigmaPx);
-        coarseWeights = WeightsBufferLocked(device, coarseRadius, coarseSigmaPx);
+        const GFRenderUniformKey uKey{vpW, vpH, radiusPt, pixelsPerPoint, blurPixelsPerPoint,
+                                      isDark, continuousCapsule};
+        uniforms = gUniformCache.get(uKey, BuildRenderUniformSet);
+        detailWeights = WeightsBufferLocked(device, uniforms.detailRadius, uniforms.detailSigma);
+        coarseWeights = WeightsBufferLocked(device, uniforms.coarseRadius, uniforms.coarseSigma);
         detailTex = CheckoutScratchLocked(device, blurW, blurH, scratchFormat);
         coarseTex = CheckoutScratchLocked(device, blurW, blurH, scratchFormat);
         if (!detailWeights || !coarseWeights || !detailTex || !coarseTex) {
@@ -532,14 +567,13 @@ BOOL GFTheseusRenderToDestination(id<MTLDevice> device,
     }];
 
     // Preserve all four passes and their ordering; stop on encoder failure.
-    if (!EncodeBlurPass(commandBuffer, pipes.blurV, quadBuffer, sourceTexture, scratchA, detailWeights, detailRadius) ||
-        !EncodeBlurPass(commandBuffer, pipes.blurH, quadBuffer, scratchA, detailTex, detailWeights, detailRadius) ||
-        !EncodeBlurPass(commandBuffer, pipes.blurV, quadBuffer, detailTex, scratchA, coarseWeights, coarseRadius) ||
-        !EncodeBlurPass(commandBuffer, pipes.blurH, quadBuffer, scratchA, coarseTex, coarseWeights, coarseRadius)) return NO;
+    if (!EncodeBlurPass(commandBuffer, pipes.blurV, quadBuffer, sourceTexture, scratchA, detailWeights, uniforms.detailRadius) ||
+        !EncodeBlurPass(commandBuffer, pipes.blurH, quadBuffer, scratchA, detailTex, detailWeights, uniforms.detailRadius) ||
+        !EncodeBlurPass(commandBuffer, pipes.blurV, quadBuffer, detailTex, scratchA, coarseWeights, uniforms.coarseRadius) ||
+        !EncodeBlurPass(commandBuffer, pipes.blurH, quadBuffer, scratchA, coarseTex, coarseWeights, uniforms.coarseRadius)) return NO;
 
     // Pass 5: original TheseusShaders.metal glassRenderFragment into QuartzCore destination
-    GFTheseusGlassParams params;
-    GFTheseusBuildClearParams(vpW, vpH, radiusPt, pixelsPerPoint, isDark, continuousCapsule, true, &params);
+    const GFTheseusGlassParams &params = uniforms.glass;
     GFTheseusMergeShape mergeShapes[8];
     memset(mergeShapes, 0, sizeof(mergeShapes));
 
@@ -579,6 +613,10 @@ void GFTheseusRendererShutdown(void) {
     gQuadBuffer = nil;
     gClear1x1 = nil;
     gPipelinesByFormat = nil;
+    gUniformCache.clear();
+    gLastPipelines = {};
+    gPipelineLibrary = nil;
+    gLastScratchFormat = gLastDestFormat = MTLPixelFormatInvalid;
     if (gTexturePool) gTexturePool->clear();
     if (gWeightsCache) gWeightsCache->clear();
     gPoolFrameSeq = 0;

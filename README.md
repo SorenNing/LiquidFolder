@@ -1,8 +1,13 @@
 # 液态文件夹（LiquidFolder）
 
 独立文件夹背景材质插件。唯一渲染基线：**GlassSwitchDock 0.1.25 / e51729f 优化版**。
-包 ID：`com.ning.glassfolder`；版本 `0.1.4`；Author / Maintainer：`Ning`。
+包 ID：`com.ning.glassfolder`；版本 `0.1.5`；Author / Maintainer：`Ning`。
 源码仓库：`SorenNing/LiquidFolder`。原 Dock 仓库不修改。
+
+## 0.1.5 修复与性能优化（不改变已有效果）
+- **四边暗边均匀化**：`tools/folder-lighting.py` 中 `gfFolderPlatterShadeAlpha` 将两层外轮廓暗边由 `pow(normalX*normalX, 3.0f)` 改为全周等权 `edgeWeight = 1.0f`，使上下边缘与左右中段具备同等暗边强度，同时保持原左右剖面、解析圆角 AA、定向柔影、亮边高光、增益 `2.88` 与原生外阴影 `0.03456` 不变。
+- **App 资源库真实接入**：针对实机 `SBHLibraryCategoryPodBackgroundView`（继承 `SBHVisualStylingView`，无子 `MTMaterialView` 且原层为普通 `CALayer`），在 `GFFolder.mm` 构造期为其元类安装安全 `+layerClass` 升级为 `CABackdropLayer`，并钩住 `_updateVisualStyling`、`setBackgroundColor:` 与 `setCompositingFilter:` 保存并清零原生填充色/混合滤镜（停用时完整恢复），同时把外阴影自动挂到不裁剪的直接父容器及为资源库分配独立前端诊断预算。
+- **低开销防卡顿/发热/掉帧与收起连续性**：后端新增无锁原子路由表 `GFBackboardRouteTable`、按 IEEE-754 float bit 精确键控的 `GFExactCache` 16 槽 uniform 缓存、最近管线缓存、48 槽 scratch 纹理池（防多文件夹同屏分配抖动）与诊断满额后跳过每帧 completion block；`GFTheseusResolveSurface` 允许收起缩放比例至 `0.15` 与 16px 对齐的 `destination` 填充并保留居中视口，同时避免先前在 `source`/`command` 暂缺时提前放弃；前端新增 `CABackdropLayer` `setScale:` / `setEnabled:` 保护与稳态零 `CATransaction` / 零 KVC 快路径，消除滚动与 120Hz 开合中的冗余开销与缩放闪烁。
 
 App 资源库只适配 `SBHLibraryCategoryPodBackgroundView` 的唯一原生 `CABackdropLayer`：从该专用背景自身的 backing layer 及有界子层查找，不再错误要求存在直接 `MTMaterialView`；不搜索整页资源库或图标列表。普通桌面文件夹仍保持唯一直接材质约束。
 
