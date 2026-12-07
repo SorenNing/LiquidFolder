@@ -23,10 +23,6 @@ jobs:
     if: github.event_name == 'workflow_dispatch'
     runs-on: macos-latest
     timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        scheme: [rootless, roothide]
     steps:
       - name: Reject reruns and mismatched permission
         env:
@@ -49,16 +45,28 @@ jobs:
           python3 tests/test_lighting_gain.py
           python3 tests/test_shade_distribution.py
           python3 tests/test_metal_usage.py
-      - name: Native Apple clang build and strict package validation
+      - name: Native Apple clang build and strict package validation (rootless + roothide)
         env:
           SOURCE_DATE_EPOCH: '0'
-        run: python3 tools/build-manual.py --scheme '${{ matrix.scheme }}' --authorization I_HAVE_NEW_EXPLICIT_BUILD_PERMISSION
+        run: |
+          for scheme in rootless roothide; do
+            python3 tools/build-manual.py --scheme "$scheme" --authorization I_HAVE_NEW_EXPLICIT_BUILD_PERMISSION
+          done
       - uses: actions/upload-artifact@v4
         with:
-          name: liquid-folder-${{ matrix.scheme }}
+          name: liquid-folder-rootless
           path: |
-            build/manual-${{ matrix.scheme }}/*.deb
-            build/manual-${{ matrix.scheme }}/*-verification.json
-            build/manual-${{ matrix.scheme }}/*-lighting.json
+            build/manual-rootless/*.deb
+            build/manual-rootless/*-verification.json
+            build/manual-rootless/*-lighting.json
+          if-no-files-found: error
+          retention-days: 30
+      - uses: actions/upload-artifact@v4
+        with:
+          name: liquid-folder-roothide
+          path: |
+            build/manual-roothide/*.deb
+            build/manual-roothide/*-verification.json
+            build/manual-roothide/*-lighting.json
           if-no-files-found: error
           retention-days: 30
