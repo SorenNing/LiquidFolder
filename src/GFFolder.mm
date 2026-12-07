@@ -257,9 +257,7 @@ static BOOL GFApply(GFFolderBinding *binding,NSString *name,BOOL probe) {
             id filter = [cls respondsToSelector:selector] ?
                 ((id(*)(id,SEL,id))objc_msgSend)(cls,selector,name) : nil;
             if (filter) {
-                // Keep QuartzCore's gaussianBlur edge outset minimal (~1px) instead of
-                // the default radius expanding 192x192 folders into 245x246 surfaces.
-                [filter setValue:@0.01 forKey:@"inputRadius"];
+                if (probe) [filter setValue:@0.01 forKey:@"inputRadius"];
                 layer.filters = @[filter];
                 binding.cachedFilter = filter;
                 matches = YES;
@@ -662,7 +660,7 @@ static void GFFrontendDiagnostic(UIView *view,UIView *host,NSString *reason,unsi
     dispatch_async(queue,^{
         static NSMutableArray *events; if (!events) events=[NSMutableArray array];
         [events addObject:event];
-        NSData *data=[NSJSONSerialization dataWithJSONObject:@{@"version":@"0.1.6",@"events":events} options:0 error:nil];
+        NSData *data=[NSJSONSerialization dataWithJSONObject:@{@"version":@"0.1.7",@"events":events} options:0 error:nil];
         [data writeToFile:@"/var/mobile/Library/Accessibility/gf-frontend-state.json" options:NSDataWritingAtomic error:nil];
     });
 }

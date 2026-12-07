@@ -292,18 +292,6 @@ static void CheckinScratchTriple(id<MTLTexture> t0, id<MTLTexture> t1, id<MTLTex
     }
 }
 
-static void CheckinScratchTexture(id<MTLTexture> t) {
-    if (!t) return;
-    ScopedUnfairLock guard(&gRenderLock);
-    if (!gTexturePool) return;
-    for (auto &slot : *gTexturePool) {
-        if (slot.texture == t) {
-            slot.inUse = false;
-            break;
-        }
-    }
-}
-
 static bool EncodeBlurPass(id<MTLCommandBuffer> commandBuffer,
                            id<MTLRenderPipelineState> pipeline,
                            id<MTLBuffer> quadBuffer,
@@ -490,6 +478,8 @@ BOOL GFTheseusRenderToDestination(id<MTLDevice> device,
                                   bool isDark) {
     if (!device || !commandBuffer || !sourceTexture || !destinationTexture) return NO;
     // Unknown (0) is Metal's unrestricted/default usage, not an empty allowlist.
+    if (sourceTexture.usage != MTLTextureUsageUnknown &&
+        !(sourceTexture.usage & MTLTextureUsageShaderRead)) return NO;
     if (destinationTexture.usage != MTLTextureUsageUnknown &&
         !(destinationTexture.usage & MTLTextureUsageRenderTarget)) return NO;
     if (sourceTexture.device != device || destinationTexture.device != device ||
@@ -505,26 +495,21 @@ BOOL GFTheseusRenderToDestination(id<MTLDevice> device,
     if (GFTheseusResolveSurface(srcW, srcH, dstW, dstH, geometry, &mapping) !=
         GFTheseusSurfaceLocal) return NO;
 
-    if (mapping.copyDestinationAsSource) {
-        if (destinationTexture.usage != MTLTextureUsageUnknown &&
-            !(destinationTexture.usage & MTLTextureUsageShaderRead)) return NO;
-    } else {
-        if (sourceTexture.usage != MTLTextureUsageUnknown &&
-            !(sourceTexture.usage & MTLTextureUsageShaderRead)) return NO;
-    }
-
     float vpW = mapping.widthPx, vpH = mapping.heightPx;
     float pixelsPerPoint = mapping.pixelsPerPoint;
-    float radiusPt = fminf(vpW, vpH) / pixelsPerPoint * 0.35f;
+    float shortSidePt = fminf(vpW, vpH) / pixelsPerPoint;
+    float radiusPt = shortSidePt * 0.35f;
     bool continuousCapsule = false;
     if (geometry && geometry->valid) {
         radiusPt = geometry->cornerRadiusPt;
         continuousCapsule = geometry->continuousCapsule;
-    }
-
-    if (mapping.copyDestinationAsSource) {
-        srcW = dstW;
-        srcH = dstH;
+        // When a small folder zooms up via layer transform during open (e.g. 64pt -> 959x1051px),
+        // scale its corner radius smoothly toward the 38pt expanded folder radius.
+        float geomShortPt = fminf(geometry->widthPt, geometry->heightPt);
+        if (geomShortPt >= 1.0f && shortSidePt > geomShortPt * 1.35f) {
+            float zoomFactor = shortSidePt / geomShortPt;
+            radiusPt = fminf(geometry->cornerRadiusPt * zoomFactor, fminf(38.0f, shortSidePt * 0.5f));
+        }
     }
 
     // Run Passes 1-4 (low-frequency Gaussian blurs) at half resolution while keeping
@@ -544,7 +529,6 @@ BOOL GFTheseusRenderToDestination(id<MTLDevice> device,
     id<MTLTexture> clearTex = nil;
     id<MTLBuffer> detailWeights = nil;
     id<MTLBuffer> coarseWeights = nil;
-    id<MTLTexture> copiedSource = nil;
     id<MTLTexture> scratchA = nil;
     id<MTLTexture> detailTex = nil;
     id<MTLTexture> coarseTex = nil;
@@ -558,29 +542,15 @@ BOOL GFTheseusRenderToDestination(id<MTLDevice> device,
         clearTex = EnsureClearTextureLocked(device);
         if (!quadBuffer || !clearTex) return NO;
 
-        if (mapping.copyDestinationAsSource) {
-            copiedSource = CheckoutScratchLocked(device, dstW, dstH, destFormat);
-            if (!copiedSource) return NO;
-        }
-
         scratchA = CheckoutScratchLocked(device, blurW, blurH, scratchFormat);
         if (!scratchA && scratchFormat != MTLPixelFormatBGRA8Unorm) {
             scratchFormat = MTLPixelFormatBGRA8Unorm;
             scratchA = CheckoutScratchLocked(device, blurW, blurH, scratchFormat);
         }
-        if (!scratchA) {
-            if (copiedSource) {
-                for (auto &slot : *gTexturePool) if (slot.texture == copiedSource) { slot.inUse = false; break; }
-            }
-            return NO;
-        }
+        if (!scratchA) return NO;
 
         if (!EnsurePipelinesLocked(device, library, scratchFormat, destFormat, &pipes)) {
-            for (auto &slot : *gTexturePool) {
-                if (slot.texture == scratchA || (copiedSource && slot.texture == copiedSource)) {
-                    slot.inUse = false;
-                }
-            }
+            for (auto &slot : *gTexturePool) if (slot.texture == scratchA) { slot.inUse = false; break; }
             return NO;
         }
         const GFRenderUniformKey uKey{vpW, vpH, radiusPt, pixelsPerPoint, blurPixelsPerPoint,
@@ -592,8 +562,7 @@ BOOL GFTheseusRenderToDestination(id<MTLDevice> device,
         coarseTex = CheckoutScratchLocked(device, blurW, blurH, scratchFormat);
         if (!detailWeights || !coarseWeights || !detailTex || !coarseTex) {
             for (auto &slot : *gTexturePool) {
-                if (slot.texture == scratchA || slot.texture == detailTex || slot.texture == coarseTex ||
-                    (copiedSource && slot.texture == copiedSource)) {
+                if (slot.texture == scratchA || slot.texture == detailTex || slot.texture == coarseTex) {
                     slot.inUse = false;
                 }
             }
@@ -603,24 +572,7 @@ BOOL GFTheseusRenderToDestination(id<MTLDevice> device,
 
     [commandBuffer addCompletedHandler:^(__unused id<MTLCommandBuffer> completed) {
         CheckinScratchTriple(scratchA, detailTex, coarseTex);
-        CheckinScratchTexture(copiedSource);
     }];
-
-    if (copiedSource) {
-        id<MTLBlitCommandEncoder> blit = [commandBuffer blitCommandEncoder];
-        if (!blit) return NO;
-        [blit copyFromTexture:destinationTexture
-                  sourceSlice:0
-                  sourceLevel:0
-                 sourceOrigin:MTLOriginMake(0, 0, 0)
-                   sourceSize:MTLSizeMake(dstW, dstH, 1)
-                    toTexture:copiedSource
-             destinationSlice:0
-             destinationLevel:0
-            destinationOrigin:MTLOriginMake(0, 0, 0)];
-        [blit endEncoding];
-        sourceTexture = copiedSource;
-    }
 
     // Preserve all four passes and their ordering; stop on encoder failure.
     if (!EncodeBlurPass(commandBuffer, pipes.blurV, quadBuffer, sourceTexture, scratchA, detailWeights, uniforms.detailRadius) ||
@@ -642,8 +594,8 @@ BOOL GFTheseusRenderToDestination(id<MTLDevice> device,
     id<MTLRenderCommandEncoder> enc = [commandBuffer renderCommandEncoderWithDescriptor:finalPass];
     if (!enc) return NO;
 
-    double originX = (!mapping.copyDestinationAsSource && dstW > srcW) ? (double)(dstW - srcW) * 0.5 : 0.0;
-    double originY = (!mapping.copyDestinationAsSource && dstH > srcH) ? (double)(dstH - srcH) * 0.5 : 0.0;
+    double originX = dstW > srcW ? (double)(dstW - srcW) * 0.5 : 0.0;
+    double originY = dstH > srcH ? (double)(dstH - srcH) * 0.5 : 0.0;
     MTLViewport viewport = { originX, originY, (double)vpW, (double)vpH, 0.0, 1.0 };
     [enc setViewport:viewport];
 

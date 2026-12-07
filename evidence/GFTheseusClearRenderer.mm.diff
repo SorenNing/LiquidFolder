@@ -80,28 +80,16 @@
      return true;
  }
  
-@@ -254,7 +292,19 @@
+@@ -254,7 +292,7 @@
      }
  }
  
 -static void EncodeBlurPass(id<MTLCommandBuffer> commandBuffer,
-+static void CheckinScratchTexture(id<MTLTexture> t) {
-+    if (!t) return;
-+    ScopedUnfairLock guard(&gRenderLock);
-+    if (!gTexturePool) return;
-+    for (auto &slot : *gTexturePool) {
-+        if (slot.texture == t) {
-+            slot.inUse = false;
-+            break;
-+        }
-+    }
-+}
-+
 +static bool EncodeBlurPass(id<MTLCommandBuffer> commandBuffer,
                             id<MTLRenderPipelineState> pipeline,
                             id<MTLBuffer> quadBuffer,
                             id<MTLTexture> srcTex,
-@@ -266,7 +316,7 @@
+@@ -266,7 +304,7 @@
      pass.colorAttachments[0].loadAction = MTLLoadActionDontCare;
      pass.colorAttachments[0].storeAction = MTLStoreActionStore;
      id<MTLRenderCommandEncoder> enc = [commandBuffer renderCommandEncoderWithDescriptor:pass];
@@ -110,7 +98,7 @@
      GFTheseusBlurParams blurParams;
      // Step in destination texel coordinates so half-res pass 1 bilinearly averages 2x2 source blocks in one pass.
      blurParams.texelSize = simd_make_float2(1.0f / (float)dstTex.width, 1.0f / (float)dstTex.height);
-@@ -279,6 +329,7 @@
+@@ -279,6 +317,7 @@
      [enc setFragmentBuffer:weightsBuffer offset:0 atIndex:1];
      [enc drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4];
      [enc endEncoding];
@@ -118,13 +106,15 @@
  }
  
  } // namespace
-@@ -438,8 +489,11 @@
+@@ -438,8 +477,13 @@
                                    const GFFolderGeometryState *geometry,
                                    bool isDark) {
      if (!device || !commandBuffer || !sourceTexture || !destinationTexture) return NO;
 -    if (!(sourceTexture.usage & MTLTextureUsageShaderRead)) return NO;
 -    if (!(destinationTexture.usage & MTLTextureUsageRenderTarget)) return NO;
 +    // Unknown (0) is Metal's unrestricted/default usage, not an empty allowlist.
++    if (sourceTexture.usage != MTLTextureUsageUnknown &&
++        !(sourceTexture.usage & MTLTextureUsageShaderRead)) return NO;
 +    if (destinationTexture.usage != MTLTextureUsageUnknown &&
 +        !(destinationTexture.usage & MTLTextureUsageRenderTarget)) return NO;
 +    if (sourceTexture.device != device || destinationTexture.device != device ||
@@ -132,7 +122,7 @@
      if (commandBuffer.status != MTLCommandBufferStatusNotEnqueued &&
          commandBuffer.status != MTLCommandBufferStatusEnqueued) return NO;
  
-@@ -447,20 +501,30 @@
+@@ -447,20 +491,25 @@
      NSUInteger srcH = sourceTexture.height;
      NSUInteger dstW = destinationTexture.width;
      NSUInteger dstH = destinationTexture.height;
@@ -147,17 +137,10 @@
 +    if (GFTheseusResolveSurface(srcW, srcH, dstW, dstH, geometry, &mapping) !=
 +        GFTheseusSurfaceLocal) return NO;
 +
-+    if (mapping.copyDestinationAsSource) {
-+        if (destinationTexture.usage != MTLTextureUsageUnknown &&
-+            !(destinationTexture.usage & MTLTextureUsageShaderRead)) return NO;
-+    } else {
-+        if (sourceTexture.usage != MTLTextureUsageUnknown &&
-+            !(sourceTexture.usage & MTLTextureUsageShaderRead)) return NO;
-+    }
-+
 +    float vpW = mapping.widthPx, vpH = mapping.heightPx;
 +    float pixelsPerPoint = mapping.pixelsPerPoint;
-+    float radiusPt = fminf(vpW, vpH) / pixelsPerPoint * 0.35f;
++    float shortSidePt = fminf(vpW, vpH) / pixelsPerPoint;
++    float radiusPt = shortSidePt * 0.35f;
      bool continuousCapsule = false;
 -    if (geometry && geometry->valid && geometry->widthPt >= 1.0f && geometry->heightPt >= 1.0f) {
 -        float sx = vpW / geometry->widthPt;
@@ -166,15 +149,17 @@
 +    if (geometry && geometry->valid) {
          radiusPt = geometry->cornerRadiusPt;
          continuousCapsule = geometry->continuousCapsule;
-+    }
-+
-+    if (mapping.copyDestinationAsSource) {
-+        srcW = dstW;
-+        srcH = dstH;
++        // When a small folder zooms up via layer transform during open (e.g. 64pt -> 959x1051px),
++        // scale its corner radius smoothly toward the 38pt expanded folder radius.
++        float geomShortPt = fminf(geometry->widthPt, geometry->heightPt);
++        if (geomShortPt >= 1.0f && shortSidePt > geomShortPt * 1.35f) {
++            float zoomFactor = shortSidePt / geomShortPt;
++            radiusPt = fminf(geometry->cornerRadiusPt * zoomFactor, fminf(38.0f, shortSidePt * 0.5f));
++        }
      }
  
      // Run Passes 1-4 (low-frequency Gaussian blurs) at half resolution while keeping
-@@ -471,18 +535,16 @@
+@@ -471,13 +520,10 @@
      float blurScaleY = (float)blurH / (float)srcH;
      float blurPixelsPerPoint = pixelsPerPoint * 0.5f * (blurScaleX + blurScaleY);
  
@@ -189,41 +174,8 @@
      PipelineSet pipes{};
      id<MTLBuffer> quadBuffer = nil;
      id<MTLTexture> clearTex = nil;
-     id<MTLBuffer> detailWeights = nil;
-     id<MTLBuffer> coarseWeights = nil;
-+    id<MTLTexture> copiedSource = nil;
-     id<MTLTexture> scratchA = nil;
-     id<MTLTexture> detailTex = nil;
-     id<MTLTexture> coarseTex = nil;
-@@ -496,24 +558,42 @@
-         clearTex = EnsureClearTextureLocked(device);
-         if (!quadBuffer || !clearTex) return NO;
- 
-+        if (mapping.copyDestinationAsSource) {
-+            copiedSource = CheckoutScratchLocked(device, dstW, dstH, destFormat);
-+            if (!copiedSource) return NO;
-+        }
-+
-         scratchA = CheckoutScratchLocked(device, blurW, blurH, scratchFormat);
-         if (!scratchA && scratchFormat != MTLPixelFormatBGRA8Unorm) {
-             scratchFormat = MTLPixelFormatBGRA8Unorm;
-             scratchA = CheckoutScratchLocked(device, blurW, blurH, scratchFormat);
-         }
--        if (!scratchA) return NO;
-+        if (!scratchA) {
-+            if (copiedSource) {
-+                for (auto &slot : *gTexturePool) if (slot.texture == copiedSource) { slot.inUse = false; break; }
-+            }
-+            return NO;
-+        }
- 
-         if (!EnsurePipelinesLocked(device, library, scratchFormat, destFormat, &pipes)) {
--            for (auto &slot : *gTexturePool) if (slot.texture == scratchA) { slot.inUse = false; break; }
-+            for (auto &slot : *gTexturePool) {
-+                if (slot.texture == scratchA || (copiedSource && slot.texture == copiedSource)) {
-+                    slot.inUse = false;
-+                }
-+            }
+@@ -507,8 +553,11 @@
+             for (auto &slot : *gTexturePool) if (slot.texture == scratchA) { slot.inUse = false; break; }
              return NO;
          }
 -        detailWeights = WeightsBufferLocked(device, detailRadius, detailSigmaPx);
@@ -236,18 +188,8 @@
          detailTex = CheckoutScratchLocked(device, blurW, blurH, scratchFormat);
          coarseTex = CheckoutScratchLocked(device, blurW, blurH, scratchFormat);
          if (!detailWeights || !coarseWeights || !detailTex || !coarseTex) {
-             for (auto &slot : *gTexturePool) {
--                if (slot.texture == scratchA || slot.texture == detailTex || slot.texture == coarseTex) {
-+                if (slot.texture == scratchA || slot.texture == detailTex || slot.texture == coarseTex ||
-+                    (copiedSource && slot.texture == copiedSource)) {
-                     slot.inUse = false;
-                 }
-             }
-@@ -523,19 +603,33 @@
- 
-     [commandBuffer addCompletedHandler:^(__unused id<MTLCommandBuffer> completed) {
+@@ -525,17 +574,14 @@
          CheckinScratchTriple(scratchA, detailTex, coarseTex);
-+        CheckinScratchTexture(copiedSource);
      }];
  
 -    // Pass 1 & 2: detail separable Gaussian blur (source -> scratchA -> detailTex)
@@ -257,22 +199,6 @@
 -    // Pass 3 & 4: coarse separable Gaussian blur (detailTex -> scratchA -> coarseTex)
 -    EncodeBlurPass(commandBuffer, pipes.blurV, quadBuffer, detailTex, scratchA, coarseWeights, coarseRadius);
 -    EncodeBlurPass(commandBuffer, pipes.blurH, quadBuffer, scratchA, coarseTex, coarseWeights, coarseRadius);
-+    if (copiedSource) {
-+        id<MTLBlitCommandEncoder> blit = [commandBuffer blitCommandEncoder];
-+        if (!blit) return NO;
-+        [blit copyFromTexture:destinationTexture
-+                  sourceSlice:0
-+                  sourceLevel:0
-+                 sourceOrigin:MTLOriginMake(0, 0, 0)
-+                   sourceSize:MTLSizeMake(dstW, dstH, 1)
-+                    toTexture:copiedSource
-+             destinationSlice:0
-+             destinationLevel:0
-+            destinationOrigin:MTLOriginMake(0, 0, 0)];
-+        [blit endEncoding];
-+        sourceTexture = copiedSource;
-+    }
-+
 +    // Preserve all four passes and their ordering; stop on encoder failure.
 +    if (!EncodeBlurPass(commandBuffer, pipes.blurV, quadBuffer, sourceTexture, scratchA, detailWeights, uniforms.detailRadius) ||
 +        !EncodeBlurPass(commandBuffer, pipes.blurH, quadBuffer, scratchA, detailTex, detailWeights, uniforms.detailRadius) ||
@@ -286,18 +212,7 @@
      GFTheseusMergeShape mergeShapes[8];
      memset(mergeShapes, 0, sizeof(mergeShapes));
  
-@@ -548,8 +642,8 @@
-     id<MTLRenderCommandEncoder> enc = [commandBuffer renderCommandEncoderWithDescriptor:finalPass];
-     if (!enc) return NO;
- 
--    double originX = dstW > srcW ? (double)(dstW - srcW) * 0.5 : 0.0;
--    double originY = dstH > srcH ? (double)(dstH - srcH) * 0.5 : 0.0;
-+    double originX = (!mapping.copyDestinationAsSource && dstW > srcW) ? (double)(dstW - srcW) * 0.5 : 0.0;
-+    double originY = (!mapping.copyDestinationAsSource && dstH > srcH) ? (double)(dstH - srcH) * 0.5 : 0.0;
-     MTLViewport viewport = { originX, originY, (double)vpW, (double)vpH, 0.0, 1.0 };
-     [enc setViewport:viewport];
- 
-@@ -575,6 +669,10 @@
+@@ -575,6 +621,10 @@
      gQuadBuffer = nil;
      gClear1x1 = nil;
      gPipelinesByFormat = nil;

@@ -5,7 +5,7 @@
   "repositoryStatus": "user-confirmed-ASCII-name",
   "buildAuthorization": "one authorized dual-architecture workflow_dispatch; no automatic rerun",
   "package": "com.ning.glassfolder",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "deployment": "15.0",
   "baseline": "GlassSwitchDock 0.1.25 e51729f",
   "author": "Ning",

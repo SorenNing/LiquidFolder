@@ -80,12 +80,16 @@ class Contracts(unittest.TestCase):
         for f in evidence['backboard']: self.assertEqual(hashlib.sha256((P/f['path']).read_bytes()).hexdigest(),f['actualSHA256'])
     def test_names_authorship_and_no_extra_features(self):
         cfg=json.loads((P/'packaging/config.json').read_text())
-        self.assertEqual(cfg['version'],'0.1.6')
+        self.assertEqual(cfg['version'],'0.1.7')
         self.assertEqual(cfg['displayName'],'液态文件夹')
         control=(P/'control').read_text()
         for text in ('Name: 液态文件夹','Maintainer: Ning','Author: Ning'): self.assertIn(text,control)
         self.assertFalse((P/'prefs').exists()); self.assertFalse((P/'assets').exists())
         self.assertIn('CFSTR("Enabled")',S)
+        # Prevent 0.1.6 regressions: never set inputRadius=0.01 unconditionally, never blit destination as source.
+        self.assertIn('if (probe) [filter setValue:@0.01 forKey:@"inputRadius"];',S)
+        self.assertNotIn('copyDestinationAsSource',R+T)
+        self.assertNotIn('blitCommandEncoder',T)
     def test_injection_filters_exact(self):
         for folder,bundle in [('src','com.apple.springboard'),('backboard','com.apple.backboardd')]:
             self.assertEqual(plistlib.loads((P/folder/'Filter.plist').read_bytes()),{'Filter':{'Bundles':[bundle]}})

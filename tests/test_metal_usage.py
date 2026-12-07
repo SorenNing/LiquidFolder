@@ -133,8 +133,9 @@ int main(int argc, const char **argv) {
             [cmd commit]; [cmd waitUntilCompleted];
             CHECK(cmd.status == MTLCommandBufferStatusCompleted && !cmd.error);
         }
-        // Real device pooled mismatched surfaces (300x1464 -> 245x246, 245x246 -> 194x194),
-        // folder open/close zoom (209x211), and App Library edge crops (64x512, 510x10).
+        // Real device folder open/close zoom (209x211, 679x737) and rounding (245x246)
+        // must render cleanly; pooled mismatches, App Library edge crops, and full-screen
+        // framebuffers (1293x2856 for expanded folder) must be rejected cleanly.
         {
             auto makeTex = [&](NSUInteger tw, NSUInteger th, MTLTextureUsage u, uint32_t fill) -> id<MTLTexture> {
                 MTLTextureDescriptor *td = [MTLTextureDescriptor
@@ -157,15 +158,14 @@ int main(int argc, const char **argv) {
                 GFFolderPackGeometryState(170.0f, 170.0f, 23.0f, 3.0f, false, false));
             struct RealCase { const char *name; NSUInteger sw, sh, dw, dh; GFFolderGeometryState g; };
             RealCase realCases[] = {
-                {"pooled_300x1464_to_245x246", 300, 1464, 245, 246, folder64},
-                {"swipe_245x246_to_194x194", 245, 246, 194, 194, folder64},
-                {"open_209x211_large", 209, 211, 209, 211, largeFolder},
-                {"library_64x512", 64, 512, 64, 512, libPod},
-                {"library_510x10", 510, 10, 510, 10, libPod},
+                {"steady_245x246_small", 245, 246, 245, 246, folder64},
+                {"close_209x211_large", 209, 211, 209, 211, largeFolder},
+                {"open_679x737_small", 679, 737, 679, 737, folder64},
+                {"steady_510x510_library", 510, 510, 510, 510, libPod},
             };
             for (const auto &rc : realCases) {
-                id<MTLTexture> s = makeTex(rc.sw, rc.sh, MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget, 0xff2060a0);
-                id<MTLTexture> d = makeTex(rc.dw, rc.dh, MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget, 0xff804020);
+                id<MTLTexture> s = makeTex(rc.sw, rc.sh, MTLTextureUsageShaderRead, 0xff2060a0);
+                id<MTLTexture> d = makeTex(rc.dw, rc.dh, MTLTextureUsageRenderTarget, 0);
                 CHECK(s != nil && d != nil);
                 id<MTLCommandBuffer> cmd = [queue commandBuffer];
                 CHECK(GFTheseusRenderToDestination(device, library, cmd, s, d, &rc.g, false));
@@ -181,17 +181,24 @@ int main(int argc, const char **argv) {
                 CHECK(out[(rc.dh / 2) * rc.dw + rc.dw / 2] != 0);
                 printf("PASS real Metal device-log case: %s\n", rc.name);
             }
-            // Negative controls: degenerate 1px sliver and oversized full-screen destination must be rejected.
-            id<MTLTexture> s1 = makeTex(1, 192, MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget, 0xff804020);
-            id<MTLTexture> d1 = makeTex(1, 192, MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget, 0xff804020);
-            CHECK(s1 != nil && d1 != nil);
-            id<MTLCommandBuffer> cmd1 = [queue commandBuffer];
-            CHECK(!GFTheseusRenderToDestination(device, library, cmd1, s1, d1, &folder64, false));
-            id<MTLTexture> sFull = makeTex(192, 192, MTLTextureUsageShaderRead, 0xff804020);
-            id<MTLTexture> dFull = makeTex(1179, 2556, MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget, 0xff804020);
-            CHECK(sFull != nil && dFull != nil);
-            id<MTLCommandBuffer> cmdFull = [queue commandBuffer];
-            CHECK(!GFTheseusRenderToDestination(device, library, cmdFull, sFull, dFull, &folder64, false));
+            // Negative controls: mismatched pooled surfaces, edge crops, 1px slivers,
+            // and full-screen framebuffers (including expanded folder -> 1293x2856) must be rejected.
+            RealCase rejectCases[] = {
+                {"reject_pooled_245x247_to_194x194", 245, 247, 194, 194, folder64},
+                {"reject_library_edge_crop_64x512", 64, 512, 64, 512, libPod},
+                {"reject_1px_sliver", 1, 192, 1, 192, folder64},
+                {"reject_fullscreen_small", 192, 192, 1179, 2556, folder64},
+                {"reject_fullscreen_expanded_mismatch", 992, 1088, 1293, 2856, largeFolder},
+                {"reject_fullscreen_expanded_same", 1293, 2856, 1293, 2856, largeFolder},
+            };
+            for (const auto &rc : rejectCases) {
+                id<MTLTexture> s = makeTex(rc.sw, rc.sh, MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget, 0xff804020);
+                id<MTLTexture> d = makeTex(rc.dw, rc.dh, MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget, 0xff804020);
+                CHECK(s != nil && d != nil);
+                id<MTLCommandBuffer> cmd = [queue commandBuffer];
+                CHECK(!GFTheseusRenderToDestination(device, library, cmd, s, d, &rc.g, false));
+                printf("PASS real Metal reject case: %s\n", rc.name);
+            }
         }
         GFTheseusRendererShutdown();
         printf("PASS production Metal renderer: GPU_completed=%u incompatible_rejected=%u normalized=%u\n",

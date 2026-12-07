@@ -1,10 +1,16 @@
 # 液态文件夹（LiquidFolder）
 
 独立文件夹背景材质插件。唯一渲染基线：**GlassSwitchDock 0.1.25 / e51729f 优化版**。
-包 ID：`com.ning.glassfolder`；版本 `0.1.6`；Author / Maintainer：`Ning`。
+包 ID：`com.ning.glassfolder`；版本 `0.1.7`；Author / Maintainer：`Ning`。
 源码仓库：`SorenNing/LiquidFolder`。原 Dock 仓库不修改。
 
-## 0.1.6 实机消失/闪烁根治（基于 0.1.5 实机 `gf-render-state.json`）
+## 0.1.7 彻底修复 0.1.6 真机录屏暴露的全部严重回归
+针对 0.1.6 真机录屏与 `gf-render-state.json` / `gf-frontend-state.json` 暴露的全屏玻璃边框+黑角、展开大文件夹玻璃消失、App 资源库黑块（如“效率与财务”）/桌面小文件夹灰黑块及滚动裁切伪边，逐项根治：
+- **移除 `destinationTexture → copiedSource` 回拷黑块根因**：`RunStockPass(scale=0)` 在异尺寸池化表面上不保证写入 `destinationTexture`，0.1.6 强行回拷 `destination` 导致空/黑或过期纹理被当成源图送入玻璃着色器（造成“效率与财务”纯黑块与桌面小文件夹暗灰块）。0.1.7 彻底删除 `copyDestinationAsSource` 与 `MTLBlitCommandEncoder` 回拷，仅在 `destination` 与 `source` 严格匹配（等尺寸或 16px 对齐填充）时直接采样 `sourceTexture`。
+- **修复展开大文件夹误渲染到 `1293×2856` 全屏帧缓冲**：0.1.6 将 `maxDst` 放宽至 `2.5× + 256`（对 `331×363@3` 展开文件夹达 `2976px`，大于整屏 `2856px`）并无条件设置 `inputRadius = 0.01`，使 `masksToBounds=false` 的展开文件夹与资源库跳过离屏目标分配、直接把全屏帧缓冲清空并画成整屏黑角玻璃框。0.1.7 恢复仅 `probe` 模式设置 `inputRadius = 0.01`，同时在 `GFTheseusResolveSurface` 中加入严格上界与纵横比门禁（`<= 1.25×`），彻底杜绝全屏帧缓冲误染和资源库边缘裁切伪边。
+- **保留真实开合缩放连续性**：`GFTheseusResolveSurface` 精确放行 `src == dst` 的小/大文件夹开合变形帧（`209×211`、`679×737`、`959×1051`）与 `245×246` 舍入帧，并在小文件夹放大展开阶段保持 `@3x` 物理边缘厚度且圆角平滑过渡至 `38pt`。
+
+## 0.1.6 历史变更（已被 0.1.7 修复替代）
 - **根治翻页/下拉通知中心整屏消失与开合/资源库边缘闪失**：实机 0.1.5 日志显示 100% 失败原因为 `surface-region-unavailable`（桌面翻页与池化表面 `245×246 → 194×194` / `209×246` / `136×194`、`300×1464 → 245×246`、`407×407 → 245×246`、文件夹展开缩放 `206×208` / `209×211` / `245×246 → 224×227` 及 App 资源库滑入裁切 `64×512` / `512×64` / `510×10` / `510×3` 均被旧严格等比规则拒杀，导致 `RunStockPass(scale=0)` 留下纯透明画面）。
 - **零拉伸异尺寸 GPU 目标拷贝路径**：重写 `GFTheseusResolveSurface`，稳态同尺寸与 16px 对齐仍走零额外拷贝快路径；对 QuartzCore 表面池复用或边距扩展产生的异尺寸 `src != dst`，通过池化纹理 + `MTLBlitCommandEncoder` 直接拷贝 `RunStockPass(scale=0)` 已精确对齐写入的 `destinationTexture` 作为干净源图再走完整 5-Pass 清晰液态玻璃，既绝不拉伸巨型池纹理又彻底消除跳帧透明；同时继续拒绝 1px 退化条与全屏帧缓冲。
 - **消除默认 `inputRadius` 过度扩张**：前端 `GFFolder.mm` 统一设置 `CAFilter` `inputRadius = 0.01`，避免 QuartzCore 默认模糊半径在过渡帧将 `192×192` 小文件夹扩成 `245×246`，减少多余像素计算并降低发热。
