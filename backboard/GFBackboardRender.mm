@@ -176,7 +176,7 @@ static void GFRenderDiagnostic(GFRenderFailure reason, uint32_t slot, GFRenderSn
             @"commandPresent": @(snapshot.commandPresent), @"commandHasDevice": @(snapshot.commandHasDevice),
             @"commandStatus": @(snapshot.commandStatus), @"sourceChangedByStock": @(snapshot.sourceChangedByStock),
             @"commandChangedByStock": @(snapshot.commandChangedByStock), @"commandChangedByStop": @(snapshot.commandChangedByStop)}];
-        NSDictionary *report = @{@"version": @"0.1.5", @"policy": @"skip-frame-retain-replacement",
+        NSDictionary *report = @{@"version": @"0.1.6", @"policy": @"skip-frame-retain-replacement",
                                   @"events": events};
         NSData *data = [NSJSONSerialization dataWithJSONObject:report options:0 error:nil];
         [data writeToFile:@GF_FOLDER_RENDER_DIAGNOSTIC_PATH options:NSDataWritingAtomic error:nil];
@@ -240,15 +240,19 @@ static void ExecuteRender(const RenderCall &a) {
     if (!destination.device) { fail(GFNilDestinationDevice); return; }
     if (destination.device != device) { fail(GFTextureDeviceMismatch); return; }
     if (command.device != device) { fail(GFCommandDeviceMismatch); return; }
+    GFTheseusSurfaceMapping surfaceMapping{};
     GFTheseusSurfaceStatus surfaceStatus = GFTheseusResolveSurface(
         snapshot.source.width, snapshot.source.height,
-        snapshot.destination.width, snapshot.destination.height, &geometry, nullptr);
+        snapshot.destination.width, snapshot.destination.height, &geometry, &surfaceMapping);
     if (surfaceStatus != GFTheseusSurfaceLocal) {
         fail(surfaceStatus == GFTheseusSurfaceInvalid ? GFDimensionMismatch : GFRegionUnavailable);
         return;
     }
     // Unknown (0) is Metal's most flexible usage, not a prohibition on access.
-    if (snapshot.source.usage != MTLTextureUsageUnknown &&
+    if (surfaceMapping.copyDestinationAsSource) {
+        if (snapshot.destination.usage != MTLTextureUsageUnknown &&
+            !(snapshot.destination.usage & MTLTextureUsageShaderRead)) { fail(GFSourceUsageMismatch); return; }
+    } else if (snapshot.source.usage != MTLTextureUsageUnknown &&
         !(snapshot.source.usage & MTLTextureUsageShaderRead)) { fail(GFSourceUsageMismatch); return; }
     if (snapshot.destination.usage != MTLTextureUsageUnknown &&
         !(snapshot.destination.usage & MTLTextureUsageRenderTarget)) { fail(GFDestinationUsageMismatch); return; }

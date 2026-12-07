@@ -1,8 +1,13 @@
 # 液态文件夹（LiquidFolder）
 
 独立文件夹背景材质插件。唯一渲染基线：**GlassSwitchDock 0.1.25 / e51729f 优化版**。
-包 ID：`com.ning.glassfolder`；版本 `0.1.5`；Author / Maintainer：`Ning`。
+包 ID：`com.ning.glassfolder`；版本 `0.1.6`；Author / Maintainer：`Ning`。
 源码仓库：`SorenNing/LiquidFolder`。原 Dock 仓库不修改。
+
+## 0.1.6 实机消失/闪烁根治（基于 0.1.5 实机 `gf-render-state.json`）
+- **根治翻页/下拉通知中心整屏消失与开合/资源库边缘闪失**：实机 0.1.5 日志显示 100% 失败原因为 `surface-region-unavailable`（桌面翻页与池化表面 `245×246 → 194×194` / `209×246` / `136×194`、`300×1464 → 245×246`、`407×407 → 245×246`、文件夹展开缩放 `206×208` / `209×211` / `245×246 → 224×227` 及 App 资源库滑入裁切 `64×512` / `512×64` / `510×10` / `510×3` 均被旧严格等比规则拒杀，导致 `RunStockPass(scale=0)` 留下纯透明画面）。
+- **零拉伸异尺寸 GPU 目标拷贝路径**：重写 `GFTheseusResolveSurface`，稳态同尺寸与 16px 对齐仍走零额外拷贝快路径；对 QuartzCore 表面池复用或边距扩展产生的异尺寸 `src != dst`，通过池化纹理 + `MTLBlitCommandEncoder` 直接拷贝 `RunStockPass(scale=0)` 已精确对齐写入的 `destinationTexture` 作为干净源图再走完整 5-Pass 清晰液态玻璃，既绝不拉伸巨型池纹理又彻底消除跳帧透明；同时继续拒绝 1px 退化条与全屏帧缓冲。
+- **消除默认 `inputRadius` 过度扩张**：前端 `GFFolder.mm` 统一设置 `CAFilter` `inputRadius = 0.01`，避免 QuartzCore 默认模糊半径在过渡帧将 `192×192` 小文件夹扩成 `245×246`，减少多余像素计算并降低发热。
 
 ## 0.1.5 修复与性能优化（不改变已有效果）
 - **四边暗边均匀化**：`tools/folder-lighting.py` 中 `gfFolderPlatterShadeAlpha` 将两层外轮廓暗边由 `pow(normalX*normalX, 3.0f)` 改为全周等权 `edgeWeight = 1.0f`，使上下边缘与左右中段具备同等暗边强度，同时保持原左右剖面、解析圆角 AA、定向柔影、亮边高光、增益 `2.88` 与原生外阴影 `0.03456` 不变。

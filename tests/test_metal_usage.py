@@ -133,19 +133,65 @@ int main(int argc, const char **argv) {
             [cmd commit]; [cmd waitUntilCompleted];
             CHECK(cmd.status == MTLCommandBufferStatusCompleted && !cmd.error);
         }
+        // Real device pooled mismatched surfaces (300x1464 -> 245x246, 245x246 -> 194x194),
+        // folder open/close zoom (209x211), and App Library edge crops (64x512, 510x10).
         {
-            // Negative controls: unmapped 1px/4px slivers of 64x64pt folder must not synthesize stretched glass.
-            MTLTextureDescriptor *td = [MTLTextureDescriptor
-                texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
-                width:4 height:192 mipmapped:NO];
-            td.usage = MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget;
-            td.storageMode = device.hasUnifiedMemory ? MTLStorageModeShared : MTLStorageModeManaged;
-            id<MTLTexture> s4 = [device newTextureWithDescriptor:td];
-            id<MTLTexture> d4 = [device newTextureWithDescriptor:td];
+            auto makeTex = [&](NSUInteger tw, NSUInteger th, MTLTextureUsage u, uint32_t fill) -> id<MTLTexture> {
+                MTLTextureDescriptor *td = [MTLTextureDescriptor
+                    texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
+                    width:tw height:th mipmapped:NO];
+                td.usage = u;
+                td.storageMode = device.hasUnifiedMemory ? MTLStorageModeShared : MTLStorageModeManaged;
+                id<MTLTexture> t = [device newTextureWithDescriptor:td];
+                if (!t) return nil;
+                std::vector<uint32_t> px(tw * th, fill);
+                [t replaceRegion:MTLRegionMake2D(0, 0, tw, th) mipmapLevel:0
+                       withBytes:px.data() bytesPerRow:tw * 4];
+                return t;
+            };
             GFFolderGeometryState folder64 = GFFolderUnpackGeometryState(
                 GFFolderPackGeometryState(64.0f, 64.0f, 14.375f, 3.0f, false, false));
-            id<MTLCommandBuffer> cmd = [queue commandBuffer];
-            CHECK(!GFTheseusRenderToDestination(device, library, cmd, s4, d4, &folder64, false));
+            GFFolderGeometryState largeFolder = GFFolderUnpackGeometryState(
+                GFFolderPackGeometryState(330.6875f, 362.6875f, 38.0f, 3.0f, false, false));
+            GFFolderGeometryState libPod = GFFolderUnpackGeometryState(
+                GFFolderPackGeometryState(170.0f, 170.0f, 23.0f, 3.0f, false, false));
+            struct RealCase { const char *name; NSUInteger sw, sh, dw, dh; GFFolderGeometryState g; };
+            RealCase realCases[] = {
+                {"pooled_300x1464_to_245x246", 300, 1464, 245, 246, folder64},
+                {"swipe_245x246_to_194x194", 245, 246, 194, 194, folder64},
+                {"open_209x211_large", 209, 211, 209, 211, largeFolder},
+                {"library_64x512", 64, 512, 64, 512, libPod},
+                {"library_510x10", 510, 10, 510, 10, libPod},
+            };
+            for (const auto &rc : realCases) {
+                id<MTLTexture> s = makeTex(rc.sw, rc.sh, MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget, 0xff2060a0);
+                id<MTLTexture> d = makeTex(rc.dw, rc.dh, MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget, 0xff804020);
+                CHECK(s != nil && d != nil);
+                id<MTLCommandBuffer> cmd = [queue commandBuffer];
+                CHECK(GFTheseusRenderToDestination(device, library, cmd, s, d, &rc.g, false));
+                if (d.storageMode == MTLStorageModeManaged) {
+                    id<MTLBlitCommandEncoder> blit = [cmd blitCommandEncoder];
+                    [blit synchronizeResource:d]; [blit endEncoding];
+                }
+                [cmd commit]; [cmd waitUntilCompleted];
+                CHECK(cmd.status == MTLCommandBufferStatusCompleted && !cmd.error);
+                std::vector<uint32_t> out(rc.dw * rc.dh, 0);
+                [d getBytes:out.data() bytesPerRow:rc.dw * 4
+                 fromRegion:MTLRegionMake2D(0, 0, rc.dw, rc.dh) mipmapLevel:0];
+                CHECK(out[(rc.dh / 2) * rc.dw + rc.dw / 2] != 0);
+                printf("PASS real Metal device-log case: %s\n", rc.name);
+            }
+            // Negative controls: degenerate 1px sliver and oversized full-screen destination must be rejected.
+            id<MTLTexture> s1 = makeTex(1, 192, MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget, 0xff804020);
+            id<MTLTexture> d1 = makeTex(1, 192, MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget, 0xff804020);
+            CHECK(s1 != nil && d1 != nil);
+            id<MTLCommandBuffer> cmd1 = [queue commandBuffer];
+            CHECK(!GFTheseusRenderToDestination(device, library, cmd1, s1, d1, &folder64, false));
+            id<MTLTexture> sFull = makeTex(192, 192, MTLTextureUsageShaderRead, 0xff804020);
+            id<MTLTexture> dFull = makeTex(1179, 2556, MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget, 0xff804020);
+            CHECK(sFull != nil && dFull != nil);
+            id<MTLCommandBuffer> cmdFull = [queue commandBuffer];
+            CHECK(!GFTheseusRenderToDestination(device, library, cmdFull, sFull, dFull, &folder64, false));
         }
         GFTheseusRendererShutdown();
         printf("PASS production Metal renderer: GPU_completed=%u incompatible_rejected=%u normalized=%u\n",

@@ -135,10 +135,13 @@ static_assert(sizeof(GFTheseusGlassParams) == 1152, "GlassParams must be 1152 by
 #else
 #define GF_NULLABLE
 #endif
-// No QuartzCore region/origin is exposed by GFBackboardRenderLayout. A texture
-// pair is a shape-local domain when source matches one geometry scale (down to
-// closing-zoom scales) and destination either matches source or uses 16px-aligned
-// padding >= source (never 1px/4px crops of a 64x64pt shape).
+// Resolve QuartzCore's source/destination surfaces safely across steady-state,
+// open/close zoom interpolation, App Library edge crops, and pooled surfaces
+// whose backing texture is larger than the layer (e.g. 245x246 / 407x407 /
+// 300x1464). When source and destination differ outside 16px-aligned padding,
+// RunStockPass(scale=0) has already copied the exact aligned background region
+// into destination, so copyDestinationAsSource=true blits destination into a
+// dst-sized scratch source with zero UV stretching or region guessing.
 typedef enum GFTheseusSurfaceStatus {
     GFTheseusSurfaceInvalid,
     GFTheseusSurfaceNeedsRegion,
@@ -147,37 +150,75 @@ typedef enum GFTheseusSurfaceStatus {
 
 typedef struct GFTheseusSurfaceMapping {
     float widthPx, heightPx, pixelsPerPoint;
+    bool copyDestinationAsSource;
 } GFTheseusSurfaceMapping;
 
 static inline GFTheseusSurfaceStatus GFTheseusResolveSurface(
     uint64_t srcW, uint64_t srcH, uint64_t dstW, uint64_t dstH,
     const GFFolderGeometryState * GF_NULLABLE geometry, GFTheseusSurfaceMapping * GF_NULLABLE out) {
-    if (out) *out = (GFTheseusSurfaceMapping){0, 0, 0};
+    if (out) *out = (GFTheseusSurfaceMapping){0, 0, 0, false};
     if (!srcW || !srcH || !dstW || !dstH ||
-        srcW > UINT32_MAX || srcH > UINT32_MAX ||
-        dstW > UINT32_MAX || dstH > UINT32_MAX) return GFTheseusSurfaceInvalid;
-    // Allow identical extents or 16px-aligned QuartzCore padded destination surfaces.
-    const bool widthMatched = (dstW == srcW) ||
-        (dstW > srcW && (dstW - srcW) <= 192 && dstW <= srcW * 2 && (dstW & 15ULL) == 0);
-    const bool heightMatched = (dstH == srcH) ||
-        (dstH > srcH && (dstH - srcH) <= 192 && dstH <= srcH * 2 && (dstH & 15ULL) == 0);
-    if (!widthMatched || !heightMatched) return GFTheseusSurfaceNeedsRegion;
-    float w = (float)srcW, h = (float)srcH, scale = 3.0f;
-    if (geometry && geometry->valid) {
-        float gw = geometry->widthPt, gh = geometry->heightPt;
+        srcW > 8192ULL || srcH > 8192ULL ||
+        dstW > 8192ULL || dstH > 8192ULL) return GFTheseusSurfaceInvalid;
+    const bool hasGeometry = (geometry && geometry->valid);
+    float gw = 0.0f, gh = 0.0f, geomScale = 3.0f;
+    if (hasGeometry) {
+        gw = geometry->widthPt;
+        gh = geometry->heightPt;
         if (!isfinite(gw) || !isfinite(gh) || gw < 1.0f || gh < 1.0f ||
             !isfinite(geometry->cornerRadiusPt) || geometry->cornerRadiusPt < 0.0f)
             return GFTheseusSurfaceInvalid;
-        // The longer geometry axis is least sensitive to a one-pixel raster
-        // rounding error. Never average a 1/64 x scale with a 192/64 y scale.
-        scale = gw >= gh ? w / gw : h / gh;
-        float tolerance = 0.5f + scale / 32.0f; // pixel rounding + fixed16 IPC
-        if (fabsf(w - gw * scale) > tolerance || fabsf(h - gh * scale) > tolerance)
-            return GFTheseusSurfaceNeedsRegion;
+        if (isfinite(geometry->screenScale) && geometry->screenScale >= 1.0f && geometry->screenScale <= 4.0f) {
+            geomScale = geometry->screenScale;
+        }
+        // Reject full-screen or wildly oversized destination framebuffers.
+        float maxDstW = fmaxf(gw * geomScale * 2.5f + 256.0f, 512.0f);
+        float maxDstH = fmaxf(gh * geomScale * 2.5f + 256.0f, 512.0f);
+        if ((float)dstW > maxDstW || (float)dstH > maxDstH) return GFTheseusSurfaceNeedsRegion;
+    } else {
+        if (dstW > srcW * 2ULL + 192ULL || dstH > srcH * 2ULL + 192ULL) return GFTheseusSurfaceNeedsRegion;
     }
-    if (!isfinite(scale) || scale < 0.15f || scale > 4.0f)
-        return GFTheseusSurfaceNeedsRegion;
-    if (out) *out = (GFTheseusSurfaceMapping){w, h, scale};
+
+    const bool exactMatch = (srcW == dstW && srcH == dstH);
+    const bool paddedDst = !exactMatch &&
+        dstW >= srcW && dstH >= srcH &&
+        (dstW - srcW) <= 192ULL && (dstH - srcH) <= 192ULL &&
+        dstW <= srcW * 2ULL && dstH <= srcH * 2ULL &&
+        ((dstW == srcW) || (dstW & 15ULL) == 0) &&
+        ((dstH == srcH) || (dstH & 15ULL) == 0);
+
+    // Reject degenerate 1px-thin strips of a full-sized folder; allow real 1pt
+    // local geometry (e.g. 1x192@1) and real >=2px edge crops (e.g. 510x3, 64x512).
+    if (!exactMatch && (srcW < 2ULL || srcH < 2ULL)) return GFTheseusSurfaceNeedsRegion;
+    if (dstW < 2ULL || dstH < 2ULL) {
+        if (!exactMatch || !hasGeometry) return GFTheseusSurfaceNeedsRegion;
+        if ((dstW < 2ULL && gw > 2.0f) || (dstH < 2ULL && gh > 2.0f)) return GFTheseusSurfaceNeedsRegion;
+    }
+
+    float w = 0.0f, h = 0.0f;
+    bool copyDest = false;
+    if (exactMatch || paddedDst) {
+        w = (float)srcW;
+        h = (float)srcH;
+        copyDest = false;
+    } else {
+        w = (float)dstW;
+        h = (float)dstH;
+        copyDest = true;
+    }
+
+    float scale = geomScale;
+    if (hasGeometry) {
+        float sx = w / gw;
+        float sy = h / gh;
+        // Dominant axis preserves @3x sharpness on edge crops (64x512, 510x10)
+        // while tracking smooth shrink/expand scales during folder zoom (209x211).
+        scale = fmaxf(sx, sy);
+        if (!isfinite(scale) || scale < 0.15f) return GFTheseusSurfaceNeedsRegion;
+        if (scale > 4.0f) scale = 4.0f;
+    }
+    if (!isfinite(scale) || scale < 0.15f || scale > 4.0f) return GFTheseusSurfaceNeedsRegion;
+    if (out) *out = (GFTheseusSurfaceMapping){w, h, scale, copyDest};
     return GFTheseusSurfaceLocal;
 }
 // GF_SURFACE_MAPPING_END
