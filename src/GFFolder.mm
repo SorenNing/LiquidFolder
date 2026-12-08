@@ -969,7 +969,7 @@ static void GFFrontendDiagnostic(UIView *view,UIView *host,NSString *reason,unsi
     dispatch_async(queue,^{
         static NSMutableArray *events; if (!events) events=[NSMutableArray array];
         [events addObject:event];
-        NSData *data=[NSJSONSerialization dataWithJSONObject:@{@"version":@"0.1.10",@"events":events} options:0 error:nil];
+        NSData *data=[NSJSONSerialization dataWithJSONObject:@{@"version":@"0.1.11",@"events":events} options:0 error:nil];
         [data writeToFile:@"/var/mobile/Library/Accessibility/gf-frontend-state.json" options:NSDataWritingAtomic error:nil];
     });
 }
@@ -1213,7 +1213,7 @@ static IMP GFOriginalLargeUpdateGlass, GFOriginalLargeUpdateEffect;
 static void GFNativeCallback(UIView *s,SEL c,IMP original,UITraitCollection *previous,BOOL trait,BOOL windowOrMaterial) {
     GFFolderBinding *binding=windowOrMaterial?GFAssociatedBinding(s,&GFMaterialBindingKey):nil;
     UIView *owner=windowOrMaterial?binding.owner:s;
-    if (trait || c == @selector(didMoveToWindow)) {
+    if (trait) {
         GFFolderBinding *ownerBinding = owner ? objc_getAssociatedObject(owner,&GFBindingKey) : nil;
         if (ownerBinding) ownerBinding.needsConfigSync = YES;
     }
@@ -1244,6 +1244,23 @@ static void GFSmallRasterizationHook(UIView *s,SEL c) { GFNativeCallback(s,c,GFO
 static void GFSmallReuseHook(UIView *s,SEL c) { GFNativeCallback(s,c,GFOriginalSmallReuse,nil,NO,NO); }
 static void GFSmallSetBgViewHook(UIView *s,SEL c,id bgView) {
     GFFolderLifecycle *state = s ? GFLifecycle(s) : nil;
+    // During folder close crossfade / cleanup, SpringBoard may call
+    // setBackgroundView:nil or setBackgroundView:MTMaterialView. Do not
+    // detach our live GFSmallBackdropView only to re-attach it immediately —
+    // detaching clears CABackdropLayer's compositor cache for 1 frame and
+    // causes a visible rim/glass flash at close settle.
+    if (s && state && !GFNativeUpdating(s) && GFEnabled() &&
+        state.ownedSmallBackdropView &&
+        GFSmallFolderSupportsBackgroundView(s.class)) {
+        SEL bgGet = GFBackgroundViewSelector();
+        UIView *currentBg = ((id(*)(id,SEL))objc_msgSend)(s, bgGet);
+        Class matCls = GFMaterialClass();
+        BOOL incomingIsStockOrNil = (!bgView || (matCls && [bgView isKindOfClass:matCls]));
+        if (currentBg == state.ownedSmallBackdropView && incomingIsStockOrNil) {
+            GFRefresh(s);
+            return;
+        }
+    }
     if (state) ++state.nativeDepth;
     @try { ((void(*)(id,SEL,id))GFOriginalSmallSetBgView)(s,c,bgView); }
     @finally { if (state) --state.nativeDepth; }

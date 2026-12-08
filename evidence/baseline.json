@@ -810,7 +810,7 @@
     {
       "path": "backboard/GFBackboardRender.mm",
       "baselineSHA256": "599ae3c94d6e99c787b5a85b5b35138e2937d46b9f009127290ec072803c2a2a",
-      "actualSHA256": "c6ecc9d5183c12c61f185cfca8fccc8891c070489c3109ef3b114684c786e521",
+      "actualSHA256": "65674a258528d463ca9c464e270f44fd4534c5a420e94c3dd1a3e022f898926d",
       "prefixNormalizedEqual": false,
       "diff": "evidence/GFBackboardRender.mm.diff"
     },

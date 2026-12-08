@@ -1,7 +1,7 @@
 # Folder 27（LiquidFolder）
 
 独立文件夹背景材质插件。唯一渲染基线：**GlassSwitchDock 0.1.25 / e51729f 优化版**。
-包 ID：`com.ning.glassfolder`；版本 `0.1.10`；Author / Maintainer：`Ning`。
+包 ID：`com.ning.glassfolder`；版本 `0.1.11`；Author / Maintainer：`Ning`。
 源码仓库：`SorenNing/LiquidFolder`。原 Dock 仓库不修改。
 
 ## 0.1.10 去掉上下黑线 + 白色高光调至 1.3× + 发热/卡顿深度优化

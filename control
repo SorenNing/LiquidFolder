@@ -1,6 +1,6 @@
 Package: com.ning.glassfolder
 Name: Folder 27
-Version: 0.1.10
+Version: 0.1.11
 Architecture: iphoneos-arm64
 Description: Independent folder-only Theseus Clear material, based exclusively on GlassSwitchDock 0.1.25 e51729f. Source adaptation; device validation pending.
 Depends: mobilesubstrate, firmware (>= 15.0)
