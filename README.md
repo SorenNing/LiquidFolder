@@ -1,8 +1,12 @@
 # Folder 27（LiquidFolder）
 
 独立文件夹背景材质插件。唯一渲染基线：**GlassSwitchDock 0.1.25 / e51729f 优化版**。
-包 ID：`com.ning.glassfolder`；版本 `0.1.15`；Author / Maintainer：`Ning`。
+包 ID：`com.ning.glassfolder`；版本 `0.1.16`；Author / Maintainer：`Ning`。
 源码仓库：`SorenNing/LiquidFolder`。原 Dock 仓库不修改。
+
+## 0.1.16 恢复 Theseus Clear 原版左右与圆角暗边
+- **移除 GlassPlatter 自定义暗边替换（`tools/folder-lighting.py`）**：删除此前注入的 `gfFolderPlatterShadeAlpha` / `gfFolderPlatterCoverage` 及替换原版侧边暗带的补丁，完整保留 `Vendor/Theseus/Sources/Theseus/Shaders/TheseusShaders.metal` 原生 `GLASS_BAND_EXTENT_PT` / `GLASS_BAND_REMAP` 左右与圆角暗边实现。
+- **保留其余既有光学与修复不变**：白色亮边高光（`1.3×` 幅度 + `0.8` 线性混合）、原生宿主外部阴影（`0.0156 / 2.8 / (0, 8.03)`）、`0.1.15` 真实世界坐标 `CA::OGL::Surface` 活跃子矩形对齐、关闭 `blendingEnabled` 与 SDF 外围保留真实实时壁纸均完整保留。
 
 ## 0.1.15 真正命中 QuartzCore `CA::OGL::Surface` 活跃尺寸 + 根除不透明 backdrop SDF 外围 1px 纯黑线（基于 0.1.14 录屏 `video_CCC21A12.mp4`、真机日志与 QuartzCore 反汇编）
 - **根治收起末段约 8–12 帧右/底边缘消失（`after_a f_005..f_015`、`after_b f_007..f_015`，`backboard/GFBackboardRender.mm`）**：

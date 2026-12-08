@@ -977,7 +977,7 @@ class BackendLifecycle(unittest.TestCase):
                      "source-usage", "destination-usage", "stop-encoder-unavailable"):
             self.assertIn('"' + name + '"', backend)
         self.assertNotIn('"texture-compatibility"', backend)
-        self.assertIn('@"version": @"0.1.15"', backend)
+        self.assertIn('@"version": @"0.1.16"', backend)
         self.assertIn("ResolveSurfaceBoundsPair", backend)
         self.assertNotIn("MTLLoadActionClear", renderer)
         self.assertIn("recorded[GF_FOLDER_MAX_SLOTS]", backend)
