@@ -171,10 +171,16 @@ static bool gReplaceSource = false;
 @end
 
 struct GFFilterMemory { uintptr_t padding; uint32_t atom; };
-struct GFSurfaceMemory { uintptr_t padding[2]; void *texture; };
+struct GFSurfaceMemory {
+    uint8_t head[0x30];
+    int32_t bounds[6];
+    uint8_t tail[0x18];
+    void *texture;
+};
 struct GFContextMemory { uintptr_t padding; void *command; void *destination; };
 struct GFObservation {
     void *command, *source, *destination;
+    GFSurfaceRect sourceRect, destinationRect;
     GFFolderGeometryState geometry;
     bool isDark;
 };
@@ -182,16 +188,26 @@ static std::vector<GFObservation> gObservations;
 
 // Definitions intentionally follow the real implementation/header. No stub or
 // reference to the removed process-lifetime disable function is required.
+extern "C" BOOL GFTheseusRenderToDestinationWithRects(
+    id<MTLDevice> device, id<MTLLibrary> library, id<MTLCommandBuffer> command,
+    id<MTLTexture> source, id<MTLTexture> destination,
+    const GFSurfaceRect *sourceRect, const GFSurfaceRect *destinationRect,
+    const GFFolderGeometryState *geometry, bool isDark) {
+    CHECK(device && !library && command && source && destination);
+    CHECK(geometry && geometry->valid);
+    GFSurfaceRect sr = sourceRect ? *sourceRect : GFSurfaceRect{0, 0, source.width, source.height};
+    GFSurfaceRect dr = destinationRect ? *destinationRect : GFSurfaceRect{0, 0, destination.width, destination.height};
+    ++gRenderCalls;
+    gObservations.push_back({(__bridge void *)command, (__bridge void *)source,
+                             (__bridge void *)destination, sr, dr, *geometry, isDark});
+    return gRenderResult;
+}
 extern "C" BOOL GFTheseusRenderToDestination(
     id<MTLDevice> device, id<MTLLibrary> library, id<MTLCommandBuffer> command,
     id<MTLTexture> source, id<MTLTexture> destination,
     const GFFolderGeometryState *geometry, bool isDark) {
-    CHECK(device && !library && command && source && destination);
-    CHECK(geometry && geometry->valid);
-    ++gRenderCalls;
-    gObservations.push_back({(__bridge void *)command, (__bridge void *)source,
-                             (__bridge void *)destination, *geometry, isDark});
-    return gRenderResult;
+    return GFTheseusRenderToDestinationWithRects(device, library, command, source, destination,
+                                                 nullptr, nullptr, geometry, isDark);
 }
 extern "C" void GFTheseusRendererShutdown(void) { ++gShutdownCalls; }
 
@@ -254,6 +270,10 @@ struct GFFixture {
         source->testDevice = destination->testDevice = (id<MTLDevice>)device;
         sourceSurface.texture = (__bridge void *)source;
         destinationSurface.texture = (__bridge void *)destination;
+        int32_t w = (int32_t)source->testWidth, h = (int32_t)source->testHeight;
+        int32_t defBounds[6] = {w, h, 0, 0, w, h};
+        memcpy(sourceSurface.bounds, defBounds, sizeof(defBounds));
+        memcpy(destinationSurface.bounds, defBounds, sizeof(defBounds));
         context.command = (__bridge void *)command;
         context.destination = nullptr; // stock must bind it on every frame
         filter.atom = slot == 3 ? 101 : 202;
@@ -543,6 +563,42 @@ static void GFStableAtomThemeAndIPCFailure() {
     fixture.expectRender();
     puts("PASS stable_atom_live_theme_and_ipc_error");
 }
+static void GFPooledSurfaceActiveBounds() {
+    gCase = "pooled_surface_active_bounds";
+    GFFixture fixture(3);
+    gPacked[3] = GFFolderPackGeometryState(64, 64, 14.375f, 3, false, false);
+    gChanged[3] = true;
+    // Pooled 256x256 backing textures carrying active 192x192 sub-rects.
+    fixture.source->testWidth = fixture.source->testHeight = 256;
+    fixture.destination->testWidth = fixture.destination->testHeight = 256;
+    int32_t sb[6] = {256, 256, 8, 12, 192, 192};
+    int32_t db[6] = {256, 256, 4, 6, 192, 192};
+    memcpy(fixture.sourceSurface.bounds, sb, sizeof(sb));
+    memcpy(fixture.destinationSurface.bounds, db, sizeof(db));
+    unsigned before = gRenderCalls;
+    fixture.run();
+    CHECK(gRenderCalls == before + 1);
+    CHECK(gSurfaceBoundsOffset.load() == 0x30);
+    const GFObservation &obs = gObservations.back();
+    CHECK(obs.sourceRect.x == 8 && obs.sourceRect.y == 12 &&
+          obs.sourceRect.w == 192 && obs.sourceRect.h == 192);
+    CHECK(obs.destinationRect.x == 4 && obs.destinationRect.y == 6 &&
+          obs.destinationRect.w == 192 && obs.destinationRect.h == 192);
+    // Exact f_019 close-settle case: src 192x192 -> dst 194x194 full destination.
+    fixture.restore();
+    fixture.source->testWidth = fixture.source->testHeight = 192;
+    fixture.destination->testWidth = fixture.destination->testHeight = 194;
+    int32_t sb2[6] = {192, 192, 0, 0, 192, 192};
+    int32_t db2[6] = {194, 194, 0, 0, 194, 194};
+    memcpy(fixture.sourceSurface.bounds, sb2, sizeof(sb2));
+    memcpy(fixture.destinationSurface.bounds, db2, sizeof(db2));
+    before = gRenderCalls;
+    fixture.run();
+    CHECK(gRenderCalls == before + 1);
+    CHECK(gObservations.back().destinationRect.w == 194 && gObservations.back().destinationRect.h == 194);
+    GFSetGeometry(3, 120, false);
+    puts("PASS pooled_surface_active_bounds");
+}
 int main() {
     @autoreleasepool {
         GFBackboardRenderBindings bindings{};
@@ -584,6 +640,7 @@ int main() {
         GFCompletionError();
         GFSlotsAndRetirement();
         GFStableAtomThemeAndIPCFailure();
+        GFPooledSurfaceActiveBounds();
         GFAvailable();
         GFBackboardRenderShutdown();
         CHECK(!gConfigured && gShutdownCalls == 1);
@@ -727,19 +784,14 @@ int main() {
         {"overflow",UINT64_MAX,192,UINT64_MAX,192,full,GFTheseusSurfaceInvalid,false}
     };
     for (auto &test : cases) {
-        GFTheseusSurfaceMapping m{99,99,99,true,true};
+        GFTheseusSurfaceMapping m{99,99,99,true,9,9,9,9,9,9,true};
         auto got = GFTheseusResolveSurface(test.sw,test.sh,test.dw,test.dh,&test.g,&m);
         CHECK(got==test.want);
         if (got==GFTheseusSurfaceLocal) {
             CHECK(m.cropSource==test.wantCrop);
-            uint64_t minW = test.sw < test.dw ? test.sw : test.dw;
-            uint64_t minH = test.sh < test.dh ? test.sh : test.dh;
-            float expW = (float)minW, expH = (float)minH;
-            if (m.topLeftOrigin) {
-                expW = (float)llroundf(test.g.widthPt * test.g.screenScale);
-                expH = (float)llroundf(test.g.heightPt * test.g.screenScale);
-            }
+            float expW = (float)test.dw, expH = (float)test.dh;
             CHECK(m.widthPx==expW && m.heightPx==expH);
+            CHECK(m.dstX==0 && m.dstY==0 && m.coversFullDestination);
             GFTheseusGlassParams p;
             GFTheseusBuildClearParams(m.widthPx,m.heightPx,test.g.cornerRadiusPt,
                                      m.pixelsPerPoint,false,false,true,&p);
@@ -756,27 +808,42 @@ int main() {
             float weights[33]; GFTheseusComputeGaussianWeights(dr,ds,weights);
             float sum=weights[0]; for(int i=1;i<=dr;++i) sum+=2*weights[i];
             CHECK(fabsf(sum-1)<0.00001f);
-        } else CHECK(m.widthPx==0 && m.heightPx==0 && m.pixelsPerPoint==0 && !m.cropSource && !m.topLeftOrigin);
-        printf("PASS CPU production surface: %s status=%d crop=%d tl=%d\n",test.name,(int)got,(int)m.cropSource,(int)m.topLeftOrigin);
+        } else CHECK(m.widthPx==0 && m.heightPx==0 && m.pixelsPerPoint==0 && !m.cropSource && !m.coversFullDestination);
+        printf("PASS CPU production surface: %s status=%d crop=%d full=%d\n",test.name,(int)got,(int)m.cropSource,(int)m.coversFullDestination);
     }
-    // Explicitly verify 0.1.13 continuous shrinking across the entire 196..288px band:
-    // no premature snap-collapse to 192x192!
+    // Explicitly verify 0.1.13/0.1.14 continuous shrinking across the 196..288px band
+    // AND exact destination rect filling (no uncovered 1-2px strip when dst > src).
     {
         GFTheseusSurfaceMapping m{};
         CHECK(GFTheseusResolveSurface(284,284,284,284,&full,&m)==GFTheseusSurfaceLocal);
-        CHECK(m.widthPx==284.0f && m.heightPx==284.0f && !m.cropSource && !m.topLeftOrigin);
+        CHECK(m.widthPx==284.0f && m.heightPx==284.0f && !m.cropSource && m.coversFullDestination);
         CHECK(GFTheseusResolveSurface(245,245,244,251,&full,&m)==GFTheseusSurfaceLocal);
-        CHECK(m.widthPx==244.0f && m.heightPx==245.0f && m.cropSource && !m.topLeftOrigin);
+        CHECK(m.widthPx==244.0f && m.heightPx==251.0f && m.cropSource && m.coversFullDestination);
         CHECK(GFTheseusResolveSurface(245,247,245,247,&full,&m)==GFTheseusSurfaceLocal);
-        CHECK(m.widthPx==245.0f && m.heightPx==247.0f && !m.cropSource && !m.topLeftOrigin);
+        CHECK(m.widthPx==245.0f && m.heightPx==247.0f && !m.cropSource && m.coversFullDestination);
         CHECK(GFTheseusResolveSurface(201,198,201,198,&full,&m)==GFTheseusSurfaceLocal);
-        CHECK(m.widthPx==201.0f && m.heightPx==198.0f && !m.cropSource && !m.topLeftOrigin);
+        CHECK(m.widthPx==201.0f && m.heightPx==198.0f && !m.cropSource && m.coversFullDestination);
         CHECK(GFTheseusResolveSurface(198,195,198,195,&full,&m)==GFTheseusSurfaceLocal);
-        CHECK(m.widthPx==198.0f && m.heightPx==195.0f && !m.cropSource && !m.topLeftOrigin);
+        CHECK(m.widthPx==198.0f && m.heightPx==195.0f && !m.cropSource && m.coversFullDestination);
         CHECK(GFTheseusResolveSurface(194,194,194,194,&full,&m)==GFTheseusSurfaceLocal);
-        CHECK(m.widthPx==194.0f && m.heightPx==194.0f && !m.cropSource && !m.topLeftOrigin);
+        CHECK(m.widthPx==194.0f && m.heightPx==194.0f && !m.cropSource && m.coversFullDestination);
+        // Exact f_019 case: src=192x192, dst=194x194 -> fills full 194x194 destination!
+        CHECK(GFTheseusResolveSurface(192,192,194,194,&full,&m)==GFTheseusSurfaceLocal);
+        CHECK(m.widthPx==194.0f && m.heightPx==194.0f && !m.cropSource && m.coversFullDestination);
         CHECK(GFTheseusResolveSurface(171,172,172,171,&full,&m)==GFTheseusSurfaceLocal);
-        CHECK(m.widthPx==171.0f && m.heightPx==171.0f && m.cropSource && !m.topLeftOrigin);
+        CHECK(m.widthPx==172.0f && m.heightPx==171.0f && m.cropSource && m.coversFullDestination);
+        // 0.1.14 pooled backing textures with active QuartzCore CA::Bounds sub-rects:
+        GFSurfaceRect sr0{0, 0, 192, 192}, dr0{0, 0, 192, 192};
+        CHECK(GFTheseusResolveSurfaceRects(256, 256, &sr0, 256, 256, &dr0, &full, &m)==GFTheseusSurfaceLocal);
+        CHECK(m.cropSource && m.cropX==0 && m.cropY==0 && m.cropW==192 && m.cropH==192);
+        CHECK(m.widthPx==192.0f && m.heightPx==192.0f && m.dstX==0 && m.dstY==0 && !m.coversFullDestination);
+        GFSurfaceRect sr1{16, 24, 192, 192}, dr1{8, 12, 194, 194};
+        CHECK(GFTheseusResolveSurfaceRects(256, 256, &sr1, 256, 256, &dr1, &full, &m)==GFTheseusSurfaceLocal);
+        CHECK(m.cropSource && m.cropX==16 && m.cropY==24 && m.cropW==192 && m.cropH==192);
+        CHECK(m.widthPx==194.0f && m.heightPx==194.0f && m.dstX==8 && m.dstY==12 && !m.coversFullDestination);
+        // Out-of-bounds active rects must be rejected.
+        GFSurfaceRect badRect{200, 0, 100, 192};
+        CHECK(GFTheseusResolveSurfaceRects(256, 256, &badRect, 256, 256, &dr0, &full, &m)==GFTheseusSurfaceInvalid);
     }
     auto bad=full; bad.widthPt=NAN;
     CHECK(GFTheseusResolveSurface(192,192,192,192,&bad,nullptr)==GFTheseusSurfaceInvalid);
@@ -894,7 +961,9 @@ class BackendLifecycle(unittest.TestCase):
                      "source-usage", "destination-usage", "stop-encoder-unavailable"):
             self.assertIn('"' + name + '"', backend)
         self.assertNotIn('"texture-compatibility"', backend)
-        self.assertIn('@"version": @"0.1.13"', backend)
+        self.assertIn('@"version": @"0.1.14"', backend)
+        self.assertIn("ResolveSurfaceBoundsPair", backend)
+        self.assertNotIn("MTLLoadActionClear", renderer)
         self.assertIn("recorded[GF_FOLDER_MAX_SLOTS]", backend)
         self.assertIn("count < limit", backend)
         self.assertIn("? 8 : 64", backend)

@@ -16,6 +16,100 @@ static int gStateTokens[GF_FOLDER_MAX_SLOTS] = {};
 static bool gStateRegistered[GF_FOLDER_MAX_SLOTS] = {};
 static bool gHasCachedGeometry[GF_FOLDER_MAX_SLOTS] = {};
 static GFFolderGeometryState gCachedGeometry[GF_FOLDER_MAX_SLOTS] = {};
+static std::atomic<ptrdiff_t> gSurfaceBoundsOffset{-1};
+static os_unfair_lock gBoundsProbeLock = OS_UNFAIR_LOCK_INIT;
+static uint32_t gSurfaceCandidateMask = 0u;
+static bool gSurfaceCandidatesInitialized = false;
+
+// Self-calibrating CA::OGL::Surface active bounds reader.
+// QuartzCore stores contiguous int32_t { backingW, backingH, originX, originY,
+// activeW, activeH } inside CA::OGL::Surface strictly before the MTLTexture
+// field (e.g. +0x30..+0x47 before MTLTexture at +0x60/+0xb0). Matching both
+// sourceSurface and destSurface against their MTLTexture dimensions locks onto
+// the exact OS-specific offset without hardcoding and re-validates every frame.
+static bool MatchesSurfaceBoundsAt(const void *surface, ptrdiff_t offset,
+                                   NSUInteger texW, NSUInteger texH,
+                                   GFSurfaceRect *outRect) {
+    if (!surface || offset < 0x08 || texW == 0 || texH == 0 ||
+        texW > 8192u || texH > 8192u) return false;
+    int32_t f[6] = {};
+    memcpy(f, (const char *)surface + offset, sizeof(f));
+    if (f[0] != (int32_t)texW || f[1] != (int32_t)texH) return false;
+    if (f[2] < 0 || f[3] < 0 || f[4] <= 0 || f[5] <= 0) return false;
+    if ((int64_t)f[2] + (int64_t)f[4] > (int64_t)texW) return false;
+    if ((int64_t)f[3] + (int64_t)f[5] > (int64_t)texH) return false;
+    if (outRect) *outRect = {(uint64_t)f[2], (uint64_t)f[3], (uint64_t)f[4], (uint64_t)f[5]};
+    return true;
+}
+
+static ptrdiff_t ResolveSurfaceBoundsPair(const void *srcSurface, NSUInteger srcTexW, NSUInteger srcTexH,
+                                          const void *dstSurface, NSUInteger dstTexW, NSUInteger dstTexH,
+                                          ptrdiff_t maxTextureOffset,
+                                          GFSurfaceRect *outSrc, GFSurfaceRect *outDst) {
+    *outSrc = {0, 0, (uint64_t)srcTexW, (uint64_t)srcTexH};
+    *outDst = {0, 0, (uint64_t)dstTexW, (uint64_t)dstTexH};
+    const ptrdiff_t maxOffset = maxTextureOffset - 24;
+    if (!srcSurface || !dstSurface || maxOffset < 0x08) return -1;
+
+    ptrdiff_t locked = gSurfaceBoundsOffset.load(std::memory_order_acquire);
+    if (locked >= 0) {
+        GFSurfaceRect s{}, d{};
+        if (locked <= maxOffset &&
+            MatchesSurfaceBoundsAt(srcSurface, locked, srcTexW, srcTexH, &s) &&
+            MatchesSurfaceBoundsAt(dstSurface, locked, dstTexW, dstTexH, &d)) {
+            *outSrc = s;
+            *outDst = d;
+            return locked;
+        }
+        return -1;
+    }
+
+    uint32_t frameMask = 0u;
+    uint32_t validSlots = 0u;
+    for (ptrdiff_t off = 0x08; off <= maxOffset && validSlots < 31u; off += 4, ++validSlots) {
+        if (MatchesSurfaceBoundsAt(srcSurface, off, srcTexW, srcTexH, nullptr) &&
+            MatchesSurfaceBoundsAt(dstSurface, off, dstTexW, dstTexH, nullptr)) {
+            frameMask |= (1u << validSlots);
+        }
+    }
+    if (!frameMask) return -1;
+
+    ptrdiff_t chosen = -1;
+    os_unfair_lock_lock(&gBoundsProbeLock);
+    ptrdiff_t again = gSurfaceBoundsOffset.load(std::memory_order_relaxed);
+    if (again >= 0) {
+        chosen = again;
+    } else {
+        if (!gSurfaceCandidatesInitialized) {
+            gSurfaceCandidateMask = frameMask;
+            gSurfaceCandidatesInitialized = true;
+        } else {
+            uint32_t narrowed = gSurfaceCandidateMask & frameMask;
+            if (narrowed) gSurfaceCandidateMask = narrowed;
+        }
+        uint32_t mask = gSurfaceCandidateMask;
+        if (mask && (mask & (mask - 1u)) == 0u) {
+            unsigned bit = (unsigned)__builtin_ctz(mask);
+            chosen = 0x08 + (ptrdiff_t)bit * 4;
+            gSurfaceBoundsOffset.store(chosen, std::memory_order_release);
+        } else if (mask & (1u << ((0x30 - 0x08) / 4))) {
+            // Prefer QuartzCore's canonical +0x30 offset while multiple candidates remain.
+            chosen = 0x30;
+        }
+    }
+    os_unfair_lock_unlock(&gBoundsProbeLock);
+
+    if (chosen >= 0 && chosen <= maxOffset) {
+        GFSurfaceRect s{}, d{};
+        if (MatchesSurfaceBoundsAt(srcSurface, chosen, srcTexW, srcTexH, &s) &&
+            MatchesSurfaceBoundsAt(dstSurface, chosen, dstTexW, dstTexH, &d)) {
+            *outSrc = s;
+            *outDst = d;
+            return chosen;
+        }
+    }
+    return -1;
+}
 
 struct RenderCall {
     void *self;
@@ -113,6 +207,8 @@ struct GFTextureDiagnostic {
 };
 struct GFRenderSnapshot {
     GFTextureDiagnostic source{}, destination{};
+    GFSurfaceRect sourceRect{}, destinationRect{};
+    ptrdiff_t boundsOffset = -1;
     GFFolderGeometryState geometry{};
     bool commandPresent = false, commandHasDevice = false;
     bool sourceChangedByStock = false, commandChangedByStock = false;
@@ -168,15 +264,20 @@ static void GFRenderDiagnostic(GFRenderFailure reason, uint32_t slot, GFRenderSn
             "command-state-unavailable", "encode-unavailable", "shared-command-error", "encoded-success",
             "surface-region-unavailable"};
         const auto &g = snapshot.geometry;
+        const auto &sr = snapshot.sourceRect;
+        const auto &dr = snapshot.destinationRect;
         [events addObject:@{@"reason": @(names[reason]), @"slot": @(slot), @"time": @(timestamp),
             @"source": GFTextureReport(snapshot.source), @"destination": GFTextureReport(snapshot.destination),
+            @"boundsOffset": @(snapshot.boundsOffset),
+            @"sourceRect": @{@"x": @(sr.x), @"y": @(sr.y), @"w": @(sr.w), @"h": @(sr.h)},
+            @"destinationRect": @{@"x": @(dr.x), @"y": @(dr.y), @"w": @(dr.w), @"h": @(dr.h)},
             @"geometry": @{@"valid": @(g.valid), @"widthPt": @(g.widthPt), @"heightPt": @(g.heightPt),
                 @"cornerRadiusPt": @(g.cornerRadiusPt), @"screenScale": @(g.screenScale),
                 @"isDark": @(g.isDark), @"continuousCapsule": @(g.continuousCapsule)},
             @"commandPresent": @(snapshot.commandPresent), @"commandHasDevice": @(snapshot.commandHasDevice),
             @"commandStatus": @(snapshot.commandStatus), @"sourceChangedByStock": @(snapshot.sourceChangedByStock),
             @"commandChangedByStock": @(snapshot.commandChangedByStock), @"commandChangedByStop": @(snapshot.commandChangedByStop)}];
-        NSDictionary *report = @{@"version": @"0.1.13", @"policy": @"skip-frame-retain-replacement",
+        NSDictionary *report = @{@"version": @"0.1.14", @"policy": @"skip-frame-retain-replacement",
                                   @"events": events};
         NSData *data = [NSJSONSerialization dataWithJSONObject:report options:0 error:nil];
         [data writeToFile:@GF_FOLDER_RENDER_DIAGNOSTIC_PATH options:NSDataWritingAtomic error:nil];
@@ -228,9 +329,14 @@ static void ExecuteRender(const RenderCall &a) {
 
     // Defer diagnostic ObjC property queries (pixelFormat/usage/device/status)
     // until a failure occurs or while the bounded 8-slot success budget is open.
+    GFSurfaceRect srcRect{}, dstRect{};
+    ptrdiff_t boundsOffset = -1;
     auto buildSnapshot = [&]() -> GFRenderSnapshot {
         GFRenderSnapshot s{};
         s.geometry = geometry;
+        s.sourceRect = srcRect;
+        s.destinationRect = dstRect;
+        s.boundsOffset = boundsOffset;
         s.sourceChangedByStock = sourceChangedByStock;
         s.commandChangedByStock = commandChangedByStock;
         s.commandChangedByStop = commandChangedByStop;
@@ -252,8 +358,13 @@ static void ExecuteRender(const RenderCall &a) {
     if (command.device != device) { fail(GFCommandDeviceMismatch); return; }
     const NSUInteger srcW = source.width, srcH = source.height;
     const NSUInteger dstW = destination.width, dstH = destination.height;
-    GFTheseusSurfaceStatus surfaceStatus = GFTheseusResolveSurface(
-        srcW, srcH, dstW, dstH, &geometry, nullptr);
+    const ptrdiff_t minTexOff = layout.sourceTextureOffset < layout.destinationTextureOffset
+        ? layout.sourceTextureOffset : layout.destinationTextureOffset;
+    boundsOffset = ResolveSurfaceBoundsPair(a.surface, srcW, srcH,
+                                            destSurface, dstW, dstH,
+                                            minTexOff, &srcRect, &dstRect);
+    GFTheseusSurfaceStatus surfaceStatus = GFTheseusResolveSurfaceRects(
+        srcW, srcH, &srcRect, dstW, dstH, &dstRect, &geometry, nullptr);
     if (surfaceStatus != GFTheseusSurfaceLocal) {
         fail(surfaceStatus == GFTheseusSurfaceInvalid ? GFDimensionMismatch : GFRegionUnavailable);
         return;
@@ -277,7 +388,8 @@ static void ExecuteRender(const RenderCall &a) {
     if (cmdStatus != MTLCommandBufferStatusNotEnqueued &&
         cmdStatus != MTLCommandBufferStatusEnqueued) { fail(GFCommandStateUnavailable); return; }
 
-    if (!GFTheseusRenderToDestination(device, nil, command, source, destination, &geometry, geometry.isDark)) {
+    if (!GFTheseusRenderToDestinationWithRects(device, nil, command, source, destination,
+                                               &srcRect, &dstRect, &geometry, geometry.isDark)) {
         fail(GFEncodeUnavailable); return;
     }
     // This buffer belongs to QuartzCore and may contain other plugins' work.
@@ -345,13 +457,18 @@ void GFBackboardRender14(void *self, void *filter, uintptr_t opaque2, void *cont
 void GFBackboardRenderShutdown(void) {
     gConfigured = false;
     os_unfair_lock_lock(&gNotifyLock);
-    for (int i = 0; i < GF_FOLDER_MAX_SLOTS; ++i) {
+    for (uint32_t i = 0; i < GF_FOLDER_MAX_SLOTS; ++i) {
         if (gStateRegistered[i] && gStateTokens[i] >= 0) notify_cancel(gStateTokens[i]);
         gStateRegistered[i] = false;
         gStateTokens[i] = -1;
         gHasCachedGeometry[i] = false;
     }
     os_unfair_lock_unlock(&gNotifyLock);
+    os_unfair_lock_lock(&gBoundsProbeLock);
+    gSurfaceBoundsOffset.store(-1, std::memory_order_release);
+    gSurfaceCandidateMask = 0u;
+    gSurfaceCandidatesInitialized = false;
+    os_unfair_lock_unlock(&gBoundsProbeLock);
     GFTheseusRendererShutdown();
     memset(&gBindings, 0, sizeof(gBindings));
 }

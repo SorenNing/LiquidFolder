@@ -1,8 +1,16 @@
 # Folder 27（LiquidFolder）
 
 独立文件夹背景材质插件。唯一渲染基线：**GlassSwitchDock 0.1.25 / e51729f 优化版**。
-包 ID：`com.ning.glassfolder`；版本 `0.1.13`；Author / Maintainer：`Ning`。
+包 ID：`com.ning.glassfolder`；版本 `0.1.14`；Author / Maintainer：`Ning`。
 源码仓库：`SorenNing/LiquidFolder`。原 Dock 仓库不修改。
+
+## 0.1.14 原生 `CA::OGL::Surface` 活跃区域对齐 + 彻底移除 `MTLLoadActionClear` 纯黑边框（基于 0.1.13 录屏 `video_71E39C86.mp4` 与 QuartzCore 反汇编）
+- **根治收起期间右/底 1px 纯黑线（`close1 f_019/f_027`、`close3 f_019`，实测 `RGB=(3,0,13)` / `(8,3,11)`，`backboard/GFTheseusClearRenderer.h/.mm`）**：
+  - 逐像素剖面证实黑线位于完整玻璃边缘外侧 1px：旧版 `GFTheseusResolveSurface` 取 `min(src, dst)`，且 `finalPass` 用 `MTLLoadActionClear(0,0,0,0)` 清空 `destinationTexture`，导致 `dst > min(src, dst)` 时视口外 1–2px 被填成纯黑并在不透明 backdrop 合成时直接显现为黑线。
+  - 修复：彻底移除 `finalPass` 中的 `MTLLoadActionClear`（全覆盖时用 `MTLLoadActionDontCare`、子区域时用 `MTLLoadActionLoad` 保留外围背景），且玻璃渲染视口始终填满目标活跃矩形 `dstRect`（不再缩成 `min(src, dst)` 留黑边）。
+- **根治收起期间连续 5–9 帧右/底边缘缺失（`close1 f_016/f_018/f_020..f_024`、`close3 f_016..f_028`，`backboard/GFBackboardRender.mm`、`GFTheseusClearRenderer.h/.mm`）**：
+  - 反汇编 QuartzCore `CA::OGL::MetalContext::set_surface` / `BlurState` 证实：弹簧动画期间 QuartzCore 复用池化大纹理（`backingW × backingH`），同时在 `CA::OGL::Surface` 结构体中记录真实合成矩形 `bounds = { originX, originY, activeW, activeH }`。旧版直接使用 `MTLTexture.width/height` 导致右/底玻璃边画到合成区之外被裁切。
+  - 修复：`GFBackboardRender.mm` 新增自适应运行期校准的 `ResolveSurfaceBoundsPair`（通过同时比对 `sourceSurface`/`destSurface` 与各自 `MTLTexture` 尺寸锁定并逐帧复核 `CA::OGL::Surface` 活跃矩形偏移，无硬编码风险），`EncodeCropPass` 严格在源活跃矩形内裁切零采样池化填充，`finalPass` 严格按目标活跃矩形设置 `MTLViewport`，与原生 `GaussianBlur` 行为一致。
 
 ## 0.1.13 根治收起中途 1 帧跳缩至左上角并漂移归位（基于 0.1.12 实机录屏 `video_01A238AC.mp4` 4 次收起逐帧剖析）
 - **移除 `GFTheseusClearRenderer.h` 误把真实缩小帧裁成 `192×192` 的 `+4..+96px` 夹持**：

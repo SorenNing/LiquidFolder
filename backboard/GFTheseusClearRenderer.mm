@@ -382,30 +382,33 @@ static void ReleaseActiveCmdResources(uint64_t tripleId, id<MTLTexture> t0, id<M
     }
 }
 
-// 1-tap sub-rectangle crop from sourceTexture (either centered blur-margin crop
-// such as 983x1077 -> 887x970, or top-left (0,0) crop for oversized pooled
-// closing animation textures such as 245x245 -> 192x192). Uses blurH with
-// blurRadius=0 so it works across pixel formats and NEVER reads destinationTexture.
+// 1-tap sub-rectangle crop from sourceTexture strictly inside QuartzCore's
+// active source surface bounds (cropX, cropY, cropW, cropH) so unused pooled
+// backing padding is never sampled. Uses blurH with blurRadius=0 so it works
+// across pixel formats and NEVER reads destinationTexture.
 static bool EncodeCropPass(id<MTLCommandBuffer> commandBuffer,
                            id<MTLRenderPipelineState> pipeline,
                            id<MTLTexture> srcTex,
                            id<MTLTexture> dstTex,
                            NSUInteger srcW,
                            NSUInteger srcH,
+                           NSUInteger cropX,
+                           NSUInteger cropY,
                            NSUInteger cropW,
-                           NSUInteger cropH,
-                           bool topLeft) {
-    if (!srcTex || !dstTex || cropW > srcW || cropH > srcH || !srcW || !srcH) return false;
+                           NSUInteger cropH) {
+    if (!srcTex || !dstTex || !srcW || !srcH || !cropW || !cropH ||
+        cropX > srcW || cropW > srcW - cropX ||
+        cropY > srcH || cropH > srcH - cropY) return false;
     MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
     pass.colorAttachments[0].texture = dstTex;
     pass.colorAttachments[0].loadAction = MTLLoadActionDontCare;
     pass.colorAttachments[0].storeAction = MTLStoreActionStore;
     id<MTLRenderCommandEncoder> enc = [commandBuffer renderCommandEncoderWithDescriptor:pass];
     if (!enc) return false;
-    float u0 = topLeft ? 0.0f : (float)(srcW - cropW) * 0.5f / (float)srcW;
-    float u1 = topLeft ? ((float)cropW / (float)srcW) : (1.0f - u0);
-    float v0 = topLeft ? 0.0f : (float)(srcH - cropH) * 0.5f / (float)srcH;
-    float v1 = topLeft ? ((float)cropH / (float)srcH) : (1.0f - v0);
+    float u0 = (float)cropX / (float)srcW;
+    float u1 = (float)(cropX + cropW) / (float)srcW;
+    float v0 = (float)cropY / (float)srcH;
+    float v1 = (float)(cropY + cropH) / (float)srcH;
     const GFTheseusQuadVertex verts[4] = {
         { { -1.0f, -1.0f }, { u0, v1 } },
         { {  1.0f, -1.0f }, { u1, v1 } },
@@ -583,6 +586,20 @@ BOOL GFTheseusRenderToDestination(id<MTLDevice> device,
                                   id<MTLTexture> destinationTexture,
                                   const GFFolderGeometryState *geometry,
                                   bool isDark) {
+    return GFTheseusRenderToDestinationWithRects(device, explicitLibrary, commandBuffer,
+                                                 sourceTexture, destinationTexture,
+                                                 nullptr, nullptr, geometry, isDark);
+}
+
+BOOL GFTheseusRenderToDestinationWithRects(id<MTLDevice> device,
+                                           id<MTLLibrary> explicitLibrary,
+                                           id<MTLCommandBuffer> commandBuffer,
+                                           id<MTLTexture> sourceTexture,
+                                           id<MTLTexture> destinationTexture,
+                                           const GFSurfaceRect *sourceRect,
+                                           const GFSurfaceRect *destinationRect,
+                                           const GFFolderGeometryState *geometry,
+                                           bool isDark) {
     if (!device || !commandBuffer || !sourceTexture || !destinationTexture) return NO;
     // Unknown (0) is Metal's unrestricted/default usage, not an empty allowlist.
     if (sourceTexture.usage != MTLTextureUsageUnknown &&
@@ -599,8 +616,8 @@ BOOL GFTheseusRenderToDestination(id<MTLDevice> device,
     NSUInteger dstW = destinationTexture.width;
     NSUInteger dstH = destinationTexture.height;
     GFTheseusSurfaceMapping mapping{};
-    if (GFTheseusResolveSurface(srcW, srcH, dstW, dstH, geometry, &mapping) !=
-        GFTheseusSurfaceLocal) return NO;
+    if (GFTheseusResolveSurfaceRects(srcW, srcH, sourceRect, dstW, dstH, destinationRect,
+                                     geometry, &mapping) != GFTheseusSurfaceLocal) return NO;
 
     float vpW = mapping.widthPx, vpH = mapping.heightPx;
     float pixelsPerPoint = mapping.pixelsPerPoint;
@@ -620,11 +637,11 @@ BOOL GFTheseusRenderToDestination(id<MTLDevice> device,
     }
 
     NSUInteger origSrcW = srcW, origSrcH = srcH;
-    NSUInteger activeW = (NSUInteger)llroundf(vpW);
-    NSUInteger activeH = (NSUInteger)llroundf(vpH);
+    NSUInteger cropW = (NSUInteger)mapping.cropW;
+    NSUInteger cropH = (NSUInteger)mapping.cropH;
     if (mapping.cropSource) {
-        srcW = activeW;
-        srcH = activeH;
+        srcW = cropW;
+        srcH = cropH;
     }
 
     // Run Passes 1-4 (low-frequency Gaussian blurs) at half resolution while keeping
@@ -698,7 +715,7 @@ BOOL GFTheseusRenderToDestination(id<MTLDevice> device,
         if (mapping.cropSource) {
             if (gActiveCmdCrop) {
                 for (const auto &entry : *gActiveCmdCrop) {
-                    if (entry.cmdKey == cmdKey && entry.width == activeW && entry.height == activeH &&
+                    if (entry.cmdKey == cmdKey && entry.width == cropW && entry.height == cropH &&
                         entry.format == scratchFormat) {
                         croppedSource = entry.texture;
                         break;
@@ -706,7 +723,7 @@ BOOL GFTheseusRenderToDestination(id<MTLDevice> device,
                 }
             }
             if (!croppedSource) {
-                croppedSource = CheckoutScratchLocked(device, activeW, activeH, scratchFormat);
+                croppedSource = CheckoutScratchLocked(device, cropW, cropH, scratchFormat);
                 if (!croppedSource) {
                     if (checkedOutTriple) {
                         for (auto &slot : *gTexturePool) if (slot.texture == scratchA) { slot.inUse = false; break; }
@@ -748,7 +765,7 @@ BOOL GFTheseusRenderToDestination(id<MTLDevice> device,
             ownedCropId = ++gCmdScratchSeq;
             if (!gActiveCmdCrop) gActiveCmdCrop = new std::vector<ActiveCmdCrop>();
             if (gActiveCmdCrop->size() < kMaxActiveCmdEntries) {
-                gActiveCmdCrop->push_back({cmdKey, ownedCropId, activeW, activeH, scratchFormat, croppedSource});
+                gActiveCmdCrop->push_back({cmdKey, ownedCropId, cropW, cropH, scratchFormat, croppedSource});
             }
         }
     }
@@ -764,7 +781,10 @@ BOOL GFTheseusRenderToDestination(id<MTLDevice> device,
     }
 
     if (croppedSource) {
-        if (!EncodeCropPass(commandBuffer, pipes.blurH, sourceTexture, croppedSource, origSrcW, origSrcH, activeW, activeH, mapping.topLeftOrigin))
+        if (!EncodeCropPass(commandBuffer, pipes.blurH, sourceTexture, croppedSource,
+                            origSrcW, origSrcH,
+                            (NSUInteger)mapping.cropX, (NSUInteger)mapping.cropY,
+                            cropW, cropH))
             return NO;
         sourceTexture = croppedSource;
     }
@@ -781,19 +801,20 @@ BOOL GFTheseusRenderToDestination(id<MTLDevice> device,
 
     MTLRenderPassDescriptor *finalPass = [MTLRenderPassDescriptor renderPassDescriptor];
     finalPass.colorAttachments[0].texture = destinationTexture;
-    finalPass.colorAttachments[0].loadAction = MTLLoadActionClear;
-    finalPass.colorAttachments[0].clearColor = MTLClearColorMake(0.0, 0.0, 0.0, 0.0);
+    // NEVER clear destinationTexture to (0, 0, 0, 0): QuartzCore backdrop surfaces
+    // (BGRA10_XR / opaque backdrop composite) turn cleared pixels outside the active
+    // viewport into solid pure black (RGB=0..5) lines on right/bottom edges. Use
+    // DontCare when writing the full destination texture, and Load when writing a
+    // strict sub-rect inside a pooled backing texture so surrounding pixels stay intact.
+    finalPass.colorAttachments[0].loadAction = mapping.coversFullDestination ? MTLLoadActionDontCare : MTLLoadActionLoad;
     finalPass.colorAttachments[0].storeAction = MTLStoreActionStore;
 
     id<MTLRenderCommandEncoder> enc = [commandBuffer renderCommandEncoderWithDescriptor:finalPass];
     if (!enc) return NO;
 
-    // QuartzCore always composites destinationTexture from top-left (0, 0, vpW, vpH)
-    // even when dstW > srcW or dstH > srcH (pooled/padded destination). Centering
-    // the viewport at (dst - src)/2 shifted the glass down-right by (+7..+13px),
-    // leaving a transparent top-left gap and clipping right/bottom rims for 1-2 frames
-    // at folder close settle. Always anchor finalPass at (0, 0).
-    MTLViewport viewport = { 0.0, 0.0, (double)vpW, (double)vpH, 0.0, 1.0 };
+    // Anchor finalPass strictly to QuartzCore's active destination surface bounds
+    // (dstX, dstY, vpW, vpH) so all four rims land inside the composited rect.
+    MTLViewport viewport = { (double)mapping.dstX, (double)mapping.dstY, (double)vpW, (double)vpH, 0.0, 1.0 };
     [enc setViewport:viewport];
 
     [enc setRenderPipelineState:pipes.composite];

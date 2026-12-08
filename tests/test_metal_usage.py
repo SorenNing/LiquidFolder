@@ -193,8 +193,8 @@ int main(int argc, const char **argv) {
                 CHECK(out[(rc.dh / 2) * rc.dw + rc.dw / 2] != 0);
                 printf("PASS real Metal device-log case: %s\n", rc.name);
             }
-                // 0.1.13 real device shrinking close (245x245 -> 244x251) renders full 244x245
-                // anchored at top-left (0, 0) without premature 192x192 snap-collapse,
+                // 0.1.14 real device shrinking close (245x245 -> 244x251) renders the FULL
+                // 244x251 destination texture with zero uncovered clear-to-black border rows,
                 // and mixed-axis 171x172 -> 172x171 renders cleanly without dropping frames:
                 {
                     id<MTLTexture> s = makeTex(245, 245, MTLTextureUsageShaderRead, 0xff2060a0);
@@ -210,12 +210,43 @@ int main(int argc, const char **argv) {
                     CHECK(cmd.status == MTLCommandBufferStatusCompleted && !cmd.error);
                     std::vector<uint32_t> out(244 * 251, 0);
                     [d getBytes:out.data() bytesPerRow:244 * 4 fromRegion:MTLRegionMake2D(0, 0, 244, 251) mipmapLevel:0];
-                    // Active 244x245 top-left region is rendered in full (no 192x192 collapse);
-                    // bottom padding rows beyond y=245 remain clear (0).
+                    // Entire 244x251 destination is rendered (zero uncovered black border rows).
                     CHECK(out[96 * 244 + 96] != 0);
                     CHECK(out[220 * 244 + 220] != 0);
-                    CHECK(out[248 * 244 + 122] == 0);
-                    puts("PASS real Metal 0.1.13 closing 245x245->244x251 full 244x245 top-left viewport");
+                    CHECK(out[248 * 244 + 122] != 0);
+                    CHECK((out[250 * 244 + 122] & 0x00ffffffu) != 0);
+                    puts("PASS real Metal 0.1.14 closing 245x245->244x251 full destination without black border");
+                }
+                // 0.1.14 pooled 256x256 backing textures carrying active 205x205 sub-rects:
+                // proves EncodeCropPass never samples outer black padding (x>=205 / y>=205)
+                // and finalPass uses MTLLoadActionLoad (preserving outer sentinel 0xff112233).
+                {
+                    id<MTLTexture> s = makeTex(256, 256, MTLTextureUsageShaderRead, 0x00000000u);
+                    id<MTLTexture> d = makeTex(256, 256, MTLTextureUsageRenderTarget, 0xff112233u);
+                    CHECK(s != nil && d != nil);
+                    std::vector<uint32_t> activeFill(205 * 205, 0xff2060a0u);
+                    [s replaceRegion:MTLRegionMake2D(0, 0, 205, 205) mipmapLevel:0
+                           withBytes:activeFill.data() bytesPerRow:205 * 4];
+                    GFSurfaceRect sr{0, 0, 205, 205};
+                    GFSurfaceRect dr{0, 0, 205, 205};
+                    id<MTLCommandBuffer> cmd = [queue commandBuffer];
+                    CHECK(GFTheseusRenderToDestinationWithRects(device, library, cmd, s, d, &sr, &dr, &folder64, false));
+                    if (d.storageMode == MTLStorageModeManaged) {
+                        id<MTLBlitCommandEncoder> blit = [cmd blitCommandEncoder];
+                        [blit synchronizeResource:d]; [blit endEncoding];
+                    }
+                    [cmd commit]; [cmd waitUntilCompleted];
+                    CHECK(cmd.status == MTLCommandBufferStatusCompleted && !cmd.error);
+                    std::vector<uint32_t> out(256 * 256, 0);
+                    [d getBytes:out.data() bytesPerRow:256 * 4 fromRegion:MTLRegionMake2D(0, 0, 256, 256) mipmapLevel:0];
+                    CHECK(out[102 * 256 + 102] != 0 && out[102 * 256 + 102] != 0xff112233u);
+                    CHECK((out[102 * 256 + 196] & 0x00ffffffu) != 0 && out[102 * 256 + 196] != 0xff112233u);
+                    CHECK((out[196 * 256 + 102] & 0x00ffffffu) != 0 && out[196 * 256 + 102] != 0xff112233u);
+                    // Outer pooled pixels outside active (0,0,205,205) must stay untouched sentinel (never cleared to black).
+                    CHECK(out[230 * 256 + 230] == 0xff112233u);
+                    CHECK(out[102 * 256 + 206] == 0xff112233u);
+                    CHECK(out[206 * 256 + 102] == 0xff112233u);
+                    puts("PASS real Metal 0.1.14 pooled 256x256 active 205x205 sub-rect LoadActionLoad");
                 }
                 {
                     id<MTLTexture> s = makeTex(171, 172, MTLTextureUsageShaderRead, 0xff2060a0);
@@ -294,6 +325,7 @@ int main(int argc, const char **argv) {
 class MetalUsage(unittest.TestCase):
     def test_fixture_uses_production_renderer_and_shader_generator(self):
         self.assertIn("GFTheseusRenderToDestination(device, library, command", NATIVE)
+        self.assertIn("GFTheseusRenderToDestinationWithRects(device, library, cmd", NATIVE)
         self.assertIn("MTLTextureUsageUnknown, MTLTextureUsageUnknown", NATIVE)
         self.assertIn("MTLCommandBufferStatusCompleted", NATIVE)
         self.assertIn("getBytes:", NATIVE)

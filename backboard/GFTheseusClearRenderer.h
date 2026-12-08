@@ -148,35 +148,63 @@ typedef enum GFTheseusSurfaceStatus {
     GFTheseusSurfaceLocal
 } GFTheseusSurfaceStatus;
 
+typedef struct GFSurfaceRect {
+    uint64_t x, y, w, h;
+} GFSurfaceRect;
+
 typedef struct GFTheseusSurfaceMapping {
     float widthPx, heightPx, pixelsPerPoint;
     bool cropSource;
-    bool topLeftOrigin;
+    uint64_t cropX, cropY, cropW, cropH;
+    uint64_t dstX, dstY;
+    bool coversFullDestination;
 } GFTheseusSurfaceMapping;
 
-static inline GFTheseusSurfaceStatus GFTheseusResolveSurface(
-    uint64_t srcW, uint64_t srcH, uint64_t dstW, uint64_t dstH,
+static inline GFTheseusSurfaceStatus GFTheseusResolveSurfaceRects(
+    uint64_t srcTexW, uint64_t srcTexH, const GFSurfaceRect * GF_NULLABLE srcRectIn,
+    uint64_t dstTexW, uint64_t dstTexH, const GFSurfaceRect * GF_NULLABLE dstRectIn,
     const GFFolderGeometryState * GF_NULLABLE geometry, GFTheseusSurfaceMapping * GF_NULLABLE out) {
-    if (out) *out = (GFTheseusSurfaceMapping){0, 0, 0, false, false};
-    if (!srcW || !srcH || !dstW || !dstH ||
-        srcW > 8192ULL || srcH > 8192ULL ||
-        dstW > 8192ULL || dstH > 8192ULL) return GFTheseusSurfaceInvalid;
+    if (out) *out = (GFTheseusSurfaceMapping){0, 0, 0, false, 0, 0, 0, 0, 0, 0, false};
+    if (!srcTexW || !srcTexH || !dstTexW || !dstTexH ||
+        srcTexW > 8192ULL || srcTexH > 8192ULL ||
+        dstTexW > 8192ULL || dstTexH > 8192ULL) return GFTheseusSurfaceInvalid;
 
-    const bool exactMatch = (srcW == dstW && srcH == dstH);
-    const uint64_t diffW = srcW >= dstW ? (srcW - dstW) : (dstW - srcW);
-    const uint64_t diffH = srcH >= dstH ? (srcH - dstH) : (dstH - srcH);
-    const uint64_t minW = srcW < dstW ? srcW : dstW;
-    const uint64_t minH = srcH < dstH ? srcH : dstH;
-    const uint64_t maxW_pair = srcW > dstW ? srcW : dstW;
-    const uint64_t maxH_pair = srcH > dstH ? srcH : dstH;
+    GFSurfaceRect srcRect = srcRectIn ? *srcRectIn : (GFSurfaceRect){0, 0, srcTexW, srcTexH};
+    GFSurfaceRect dstRect = dstRectIn ? *dstRectIn : (GFSurfaceRect){0, 0, dstTexW, dstTexH};
+    if (!srcRect.w || !srcRect.h || !dstRect.w || !dstRect.h ||
+        srcRect.x > srcTexW || srcRect.w > srcTexW - srcRect.x ||
+        srcRect.y > srcTexH || srcRect.h > srcTexH - srcRect.y ||
+        dstRect.x > dstTexW || dstRect.w > dstTexW - dstRect.x ||
+        dstRect.y > dstTexH || dstRect.h > dstTexH - dstRect.y) return GFTheseusSurfaceInvalid;
+
+    const uint64_t sW = srcRect.w, sH = srcRect.h;
+    const uint64_t dW = dstRect.w, dH = dstRect.h;
+    const bool exactMatch = (sW == dW && sH == dH);
+    const uint64_t diffW = sW >= dW ? (sW - dW) : (dW - sW);
+    const uint64_t diffH = sH >= dH ? (sH - dH) : (dH - sH);
+    const uint64_t minW = sW < dW ? sW : dW;
+    const uint64_t minH = sH < dH ? sH : dH;
+    const uint64_t maxW_pair = sW > dW ? sW : dW;
+    const uint64_t maxH_pair = sH > dH ? sH : dH;
     const bool closePair = exactMatch || (
         diffW <= 128ULL && diffH <= 128ULL &&
         maxW_pair * 2ULL <= minW * 3ULL && maxH_pair * 2ULL <= minH * 3ULL);
     if (!closePair) return GFTheseusSurfaceNeedsRegion;
 
-    uint64_t activeW = minW;
-    uint64_t activeH = minH;
-    bool topLeftOrigin = false;
+    // Render into the EXACT active destination rect (dstRect) so right/bottom
+    // glass rims never get clipped by pooled backing textures and never leave
+    // uncovered 1-2px destination border pixels. Crop source strictly inside
+    // srcRect (centered when sW > dW or sH > dH) so pooled padding is never sampled.
+    const uint64_t cropW = minW;
+    const uint64_t cropH = minH;
+    const uint64_t cropX = srcRect.x + (sW - cropW) / 2ULL;
+    const uint64_t cropY = srcRect.y + (sH - cropH) / 2ULL;
+    const bool cropSource = (cropX != 0ULL || cropY != 0ULL || cropW != srcTexW || cropH != srcTexH);
+    const bool coversFullDestination =
+        (dstRect.x == 0ULL && dstRect.y == 0ULL && dW == dstTexW && dH == dstTexH);
+
+    float w = (float)dW;
+    float h = (float)dH;
     float scale = 3.0f;
 
     if (geometry && geometry->valid) {
@@ -184,18 +212,7 @@ static inline GFTheseusSurfaceStatus GFTheseusResolveSurface(
         if (!isfinite(gw) || !isfinite(gh) || gw < 1.0f || gh < 1.0f ||
             !isfinite(geometry->cornerRadiusPt) || geometry->cornerRadiusPt < 0.0f)
             return GFTheseusSurfaceInvalid;
-    }
 
-    // Do NOT clamp 196..288px textures of a 64x64@3 (192x192) small folder down
-    // to 192x192: during the final ~10 frames of folder close, 288->192px is the
-    // real shrinking on-screen backdrop size. Clamping caused a 1-frame snap-shrink
-    // into the top-left corner followed by fixed-size drift to the resting slot.
-    const bool cropSource = (srcW > activeW || srcH > activeH);
-    float w = (float)activeW;
-    float h = (float)activeH;
-
-    if (geometry && geometry->valid) {
-        float gw = geometry->widthPt, gh = geometry->heightPt;
         float geomScale = 3.0f;
         if (isfinite(geometry->screenScale) && geometry->screenScale >= 1.0f && geometry->screenScale <= 4.0f) {
             geomScale = geometry->screenScale;
@@ -205,15 +222,18 @@ static inline GFTheseusSurfaceStatus GFTheseusResolveSurface(
         // while still allowing true small-geometry local unit tests (e.g. 1x192@1).
         if ((w < 16.0f && gw > 8.0f) || (h < 16.0f && gh > 8.0f))
             return GFTheseusSurfaceNeedsRegion;
-        if (!exactMatch && (srcW < 2ULL || srcH < 2ULL || dstW < 2ULL || dstH < 2ULL))
+        if (!exactMatch && (sW < 2ULL || sH < 2ULL || dW < 2ULL || dH < 2ULL))
             return GFTheseusSurfaceNeedsRegion;
 
-        // Hard upper bound on both active domain and destination: reject full-screen
-        // framebuffers (e.g. 1293x2856) while allowing small folders zooming up to
-        // expanded size (~959x1051 / 992x1088) and expanded folders themselves.
+        // Hard upper bound on both backing texture and active destination domain:
+        // reject full-screen framebuffers (e.g. 1293x2856) even if a sub-rect is
+        // small, while allowing small folders zooming up to expanded size
+        // (~959x1051 / 992x1088) and expanded folders themselves.
         float maxW = fmaxf(gw * geomScale * 1.35f + 64.0f, 1152.0f);
         float maxH = fmaxf(gh * geomScale * 1.35f + 64.0f, 1280.0f);
-        if (w > maxW || h > maxH || (float)dstW > maxW || (float)dstH > maxH)
+        if (w > maxW || h > maxH ||
+            (float)srcTexW > maxW || (float)srcTexH > maxH ||
+            (float)dstTexW > maxW || (float)dstTexH > maxH)
             return GFTheseusSurfaceNeedsRegion;
 
         float sx = w / gw;
@@ -232,14 +252,25 @@ static inline GFTheseusSurfaceStatus GFTheseusResolveSurface(
         // 64pt -> 959x1051 opening zoom and edge-scrolled pods keep crisp @3x rims.
         scale = fminf(maxAxisScale, geomScale);
     } else {
-        if (!exactMatch && (srcW < 2ULL || srcH < 2ULL || dstW < 2ULL || dstH < 2ULL))
+        if (!exactMatch && (sW < 2ULL || sH < 2ULL || dW < 2ULL || dH < 2ULL))
             return GFTheseusSurfaceNeedsRegion;
     }
 
     if (!isfinite(scale) || scale < 0.15f || scale > 4.0f)
         return GFTheseusSurfaceNeedsRegion;
-    if (out) *out = (GFTheseusSurfaceMapping){w, h, scale, cropSource, topLeftOrigin};
+    if (out) {
+        *out = (GFTheseusSurfaceMapping){
+            w, h, scale, cropSource, cropX, cropY, cropW, cropH,
+            dstRect.x, dstRect.y, coversFullDestination
+        };
+    }
     return GFTheseusSurfaceLocal;
+}
+
+static inline GFTheseusSurfaceStatus GFTheseusResolveSurface(
+    uint64_t srcW, uint64_t srcH, uint64_t dstW, uint64_t dstH,
+    const GFFolderGeometryState * GF_NULLABLE geometry, GFTheseusSurfaceMapping * GF_NULLABLE out) {
+    return GFTheseusResolveSurfaceRects(srcW, srcH, NULL, dstW, dstH, NULL, geometry, out);
 }
 // GF_SURFACE_MAPPING_END
 
@@ -261,6 +292,16 @@ void GFTheseusComputeBlurSpec(float pixelsPerPoint,
                               float * _Nullable outCoarseSigmaPx);
 
 void GFTheseusComputeGaussianWeights(int32_t radius, float sigma, float *outWeights);
+
+BOOL GFTheseusRenderToDestinationWithRects(id<MTLDevice> device,
+                                           id<MTLLibrary> _Nullable explicitLibrary,
+                                           id<MTLCommandBuffer> commandBuffer,
+                                           id<MTLTexture> sourceTexture,
+                                           id<MTLTexture> destinationTexture,
+                                           const GFSurfaceRect * _Nullable sourceRect,
+                                           const GFSurfaceRect * _Nullable destinationRect,
+                                           const GFFolderGeometryState * _Nullable geometry,
+                                           bool isDark);
 
 BOOL GFTheseusRenderToDestination(id<MTLDevice> device,
                                   id<MTLLibrary> _Nullable explicitLibrary,
