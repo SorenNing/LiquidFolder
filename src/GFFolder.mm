@@ -314,10 +314,13 @@ static BOOL GFApply(GFFolderBinding *binding,NSString *name,BOOL probe) {
         if (binding.needsConfigSync) {
             GFSetIfChanged(layer,@"enabled",@YES);
             GFSetIfChanged(layer,@"scale",@1);
-            // Verified iOS 17.2 CABackdropLayer/MTMaterialLayer properties: prevent
-            // screen-edge clipping (387x510/510x66), blur margin expansion (245x247),
-            // material zoom, shared group merging (1487x567), and in-place filtering.
-            GFSetIfChanged(layer,@"ignoresScreenClip",@YES);
+            // Verified iOS 17.2 CABackdropLayer/MTMaterialLayer properties:
+            // keep ignoresScreenClip = NO so QuartzCore hardware-clips offscreen
+            // right/bottom display bounds instead of feeding (0,0,0) offscreen black
+            // pixels into blur & inward lens refraction (both Home Screen & App Library).
+            // Also disable blur margin expansion, material zoom, shared group merging,
+            // and in-place filtering.
+            GFSetIfChanged(layer,@"ignoresScreenClip",@NO);
             GFSetIfChanged(layer,@"marginWidth",@0);
             GFSetIfChanged(layer,@"zoom",@0);
             GFSetIfChanged(layer,@"allowsInPlaceFiltering",@NO);
@@ -422,9 +425,9 @@ static void GFSetScale(CALayer *layer,SEL command,double scale) {
 static void GFSetIgnoresScreenClip(CALayer *layer,SEL command,BOOL ignores) {
     GFFolderBinding *binding = GFAssociatedBinding(layer,&GFLayerBindingKey);
     if (binding.active && !binding.applying && binding.backdrop == layer) {
-        if (NSThread.isMainThread && !ignores)
+        if (NSThread.isMainThread && ignores)
             binding.originalConfiguration[@"ignoresScreenClip"] = @(ignores);
-        ((void(*)(id,SEL,BOOL))GFOriginalIgnoresScreenClip)(layer,command,YES);
+        ((void(*)(id,SEL,BOOL))GFOriginalIgnoresScreenClip)(layer,command,NO);
         return;
     }
     ((void(*)(id,SEL,BOOL))GFOriginalIgnoresScreenClip)(layer,command,ignores);
@@ -969,7 +972,7 @@ static void GFFrontendDiagnostic(UIView *view,UIView *host,NSString *reason,unsi
     dispatch_async(queue,^{
         static NSMutableArray *events; if (!events) events=[NSMutableArray array];
         [events addObject:event];
-        NSData *data=[NSJSONSerialization dataWithJSONObject:@{@"version":@"0.1.11",@"events":events} options:0 error:nil];
+        NSData *data=[NSJSONSerialization dataWithJSONObject:@{@"version":@"0.1.12",@"events":events} options:0 error:nil];
         [data writeToFile:@"/var/mobile/Library/Accessibility/gf-frontend-state.json" options:NSDataWritingAtomic error:nil];
     });
 }

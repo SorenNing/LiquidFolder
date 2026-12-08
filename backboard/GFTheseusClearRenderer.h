@@ -190,16 +190,19 @@ static inline GFTheseusSurfaceStatus GFTheseusResolveSurface(
             geomScale = geometry->screenScale;
         }
 
-        // During desktop folder close settle, QuartzCore retains an oversized
-        // ~245x245/244x251 animation texture for a 64x64@3 (192x192) small folder
-        // while compositing only the top-left (0, 0, 192, 192) sub-rect. Clamp the
-        // render domain to the layer's true pixel bounds at (0, 0) so right/bottom
-        // rims stay aligned and do not snap/flash when QuartzCore returns to 192x192.
+        // During desktop folder close settle, QuartzCore retains oversized
+        // ~196..288px pooled animation textures (e.g. 201x198, 206x208, 245x245,
+        // 244x251) for a 64x64@3 (192x192) small folder whose valid content sits
+        // in the top-left (0, 0, 192, 192) while the right/bottom padding can be
+        // zero-filled black. Clamp the entire +4..+96px band to top-left 192x192
+        // so there is no gap between 192 and 216 where black padding leaks in.
         uint64_t geomPxW = (uint64_t)llroundf(gw * geomScale);
         uint64_t geomPxH = (uint64_t)llroundf(gh * geomScale);
+        const bool oversizedW = (activeW >= geomPxW && activeW <= geomPxW + 96ULL);
+        const bool oversizedH = (activeH >= geomPxH && activeH <= geomPxH + 96ULL);
         if (geomPxW >= 32ULL && geomPxH >= 32ULL && geomPxW <= 256ULL && geomPxH <= 256ULL &&
-            activeW >= geomPxW + 24ULL && activeW <= geomPxW + 96ULL &&
-            activeH >= geomPxH + 24ULL && activeH <= geomPxH + 96ULL) {
+            oversizedW && oversizedH &&
+            (activeW >= geomPxW + 4ULL || activeH >= geomPxH + 4ULL)) {
             activeW = geomPxW;
             activeH = geomPxH;
             topLeftOrigin = true;

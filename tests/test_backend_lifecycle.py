@@ -694,7 +694,9 @@ int main() {
         // Open/close zoom & App Library partial scroll frames:
         {"closing_zoom_scale",150,150,150,150,expanded,GFTheseusSurfaceLocal,false},
         {"deep_closing_zoom",93,93,93,93,expanded,GFTheseusSurfaceLocal,false},
-        {"device_open_206x208_small",206,208,206,208,full,GFTheseusSurfaceLocal,false},
+        {"device_open_206x208_small",206,208,206,208,full,GFTheseusSurfaceLocal,true},
+        {"device_close_settle_201x198_small",201,198,201,198,full,GFTheseusSurfaceLocal,true},
+        {"device_close_settle_198x195_small",198,195,198,195,full,GFTheseusSurfaceLocal,true},
         {"device_open_209x211_large",209,211,209,211,expandedReal,GFTheseusSurfaceLocal,false},
         {"device_open_zoom_679x737_small",679,737,679,737,full,GFTheseusSurfaceLocal,false},
         {"device_open_zoom_959x1051_small",959,1051,959,1051,full,GFTheseusSurfaceLocal,false},
@@ -756,13 +758,20 @@ int main() {
         } else CHECK(m.widthPx==0 && m.heightPx==0 && m.pixelsPerPoint==0 && !m.cropSource && !m.topLeftOrigin);
         printf("PASS CPU production surface: %s status=%d crop=%d tl=%d\n",test.name,(int)got,(int)m.cropSource,(int)m.topLeftOrigin);
     }
-    // Explicitly verify closing settle 245x245 -> 244x251 clamps to top-left 192x192!
+    // Explicitly verify closing settle 245x245 -> 244x251 and +4..+23px band (201x198, 198x195)
+    // clamp seamlessly to top-left 192x192 with no gap between 192 and 216!
     {
         GFTheseusSurfaceMapping m{};
         CHECK(GFTheseusResolveSurface(245,245,244,251,&full,&m)==GFTheseusSurfaceLocal);
         CHECK(m.widthPx==192.0f && m.heightPx==192.0f && m.cropSource && m.topLeftOrigin);
         CHECK(GFTheseusResolveSurface(245,247,245,247,&full,&m)==GFTheseusSurfaceLocal);
         CHECK(m.widthPx==192.0f && m.heightPx==192.0f && m.cropSource && m.topLeftOrigin);
+        CHECK(GFTheseusResolveSurface(201,198,201,198,&full,&m)==GFTheseusSurfaceLocal);
+        CHECK(m.widthPx==192.0f && m.heightPx==192.0f && m.cropSource && m.topLeftOrigin);
+        CHECK(GFTheseusResolveSurface(198,195,198,195,&full,&m)==GFTheseusSurfaceLocal);
+        CHECK(m.widthPx==192.0f && m.heightPx==192.0f && m.cropSource && m.topLeftOrigin);
+        CHECK(GFTheseusResolveSurface(194,194,194,194,&full,&m)==GFTheseusSurfaceLocal);
+        CHECK(m.widthPx==194.0f && m.heightPx==194.0f && !m.cropSource && !m.topLeftOrigin);
         CHECK(GFTheseusResolveSurface(171,172,172,171,&full,&m)==GFTheseusSurfaceLocal);
         CHECK(m.widthPx==171.0f && m.heightPx==171.0f && m.cropSource && !m.topLeftOrigin);
     }
@@ -882,7 +891,7 @@ class BackendLifecycle(unittest.TestCase):
                      "source-usage", "destination-usage", "stop-encoder-unavailable"):
             self.assertIn('"' + name + '"', backend)
         self.assertNotIn('"texture-compatibility"', backend)
-        self.assertIn('@"version": @"0.1.11"', backend)
+        self.assertIn('@"version": @"0.1.12"', backend)
         self.assertIn("recorded[GF_FOLDER_MAX_SLOTS]", backend)
         self.assertIn("count < limit", backend)
         self.assertIn("? 8 : 64", backend)

@@ -788,9 +788,12 @@ BOOL GFTheseusRenderToDestination(id<MTLDevice> device,
     id<MTLRenderCommandEncoder> enc = [commandBuffer renderCommandEncoderWithDescriptor:finalPass];
     if (!enc) return NO;
 
-    double originX = (!mapping.topLeftOrigin && !mapping.cropSource && dstW > srcW) ? (double)(dstW - srcW) * 0.5 : 0.0;
-    double originY = (!mapping.topLeftOrigin && !mapping.cropSource && dstH > srcH) ? (double)(dstH - srcH) * 0.5 : 0.0;
-    MTLViewport viewport = { originX, originY, (double)vpW, (double)vpH, 0.0, 1.0 };
+    // QuartzCore always composites destinationTexture from top-left (0, 0, vpW, vpH)
+    // even when dstW > srcW or dstH > srcH (pooled/padded destination). Centering
+    // the viewport at (dst - src)/2 shifted the glass down-right by (+7..+13px),
+    // leaving a transparent top-left gap and clipping right/bottom rims for 1-2 frames
+    // at folder close settle. Always anchor finalPass at (0, 0).
+    MTLViewport viewport = { 0.0, 0.0, (double)vpW, (double)vpH, 0.0, 1.0 };
     [enc setViewport:viewport];
 
     [enc setRenderPipelineState:pipes.composite];

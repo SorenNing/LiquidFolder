@@ -23,7 +23,7 @@
         "-Werror=return-type",
         "-I/var/minis/shared/GlassFolder/src",
         "-I/var/minis/shared/GlassFolder/backboard",
-        "-I/tmp/gf-syntax-xd68n8ul",
+        "-I/tmp/gf-syntax-rtre1llg",
         "/var/minis/shared/GlassFolder/src/GFFolder.mm"
       ]
     },
@@ -47,7 +47,7 @@
         "-Werror=return-type",
         "-I/var/minis/shared/GlassFolder/src",
         "-I/var/minis/shared/GlassFolder/backboard",
-        "-I/tmp/gf-syntax-xd68n8ul",
+        "-I/tmp/gf-syntax-rtre1llg",
         "/var/minis/shared/GlassFolder/backboard/GFBackboardRegister.mm"
       ]
     },
@@ -71,7 +71,7 @@
         "-Werror=return-type",
         "-I/var/minis/shared/GlassFolder/src",
         "-I/var/minis/shared/GlassFolder/backboard",
-        "-I/tmp/gf-syntax-xd68n8ul",
+        "-I/tmp/gf-syntax-rtre1llg",
         "/var/minis/shared/GlassFolder/backboard/GFBackboardRender.mm"
       ]
     },
@@ -95,15 +95,15 @@
         "-Werror=return-type",
         "-I/var/minis/shared/GlassFolder/src",
         "-I/var/minis/shared/GlassFolder/backboard",
-        "-I/tmp/gf-syntax-xd68n8ul",
+        "-I/tmp/gf-syntax-rtre1llg",
         "/var/minis/shared/GlassFolder/backboard/GFBackboardResolver.mm"
       ]
     },
     {
       "source": "backboard/GFTheseusClearRenderer.mm",
       "target": "arm64",
-      "exit": 0,
-      "output": "",
+      "exit": 124,
+      "output": "Syntax check timed out after 120s; not a pass",
       "command": [
         "clang++",
         "-target",
@@ -119,7 +119,7 @@
         "-Werror=return-type",
         "-I/var/minis/shared/GlassFolder/src",
         "-I/var/minis/shared/GlassFolder/backboard",
-        "-I/tmp/gf-syntax-xd68n8ul",
+        "-I/tmp/gf-syntax-rtre1llg",
         "/var/minis/shared/GlassFolder/backboard/GFTheseusClearRenderer.mm"
       ]
     },
@@ -143,7 +143,7 @@
         "-Werror=return-type",
         "-I/var/minis/shared/GlassFolder/src",
         "-I/var/minis/shared/GlassFolder/backboard",
-        "-I/tmp/gf-syntax-xd68n8ul",
+        "-I/tmp/gf-syntax-rtre1llg",
         "/var/minis/shared/GlassFolder/src/GFFolder.mm"
       ]
     },
@@ -167,7 +167,7 @@
         "-Werror=return-type",
         "-I/var/minis/shared/GlassFolder/src",
         "-I/var/minis/shared/GlassFolder/backboard",
-        "-I/tmp/gf-syntax-xd68n8ul",
+        "-I/tmp/gf-syntax-rtre1llg",
         "/var/minis/shared/GlassFolder/backboard/GFBackboardRegister.mm"
       ]
     },
@@ -191,7 +191,7 @@
         "-Werror=return-type",
         "-I/var/minis/shared/GlassFolder/src",
         "-I/var/minis/shared/GlassFolder/backboard",
-        "-I/tmp/gf-syntax-xd68n8ul",
+        "-I/tmp/gf-syntax-rtre1llg",
         "/var/minis/shared/GlassFolder/backboard/GFBackboardRender.mm"
       ]
     },
@@ -215,7 +215,7 @@
         "-Werror=return-type",
         "-I/var/minis/shared/GlassFolder/src",
         "-I/var/minis/shared/GlassFolder/backboard",
-        "-I/tmp/gf-syntax-xd68n8ul",
+        "-I/tmp/gf-syntax-rtre1llg",
         "/var/minis/shared/GlassFolder/backboard/GFBackboardResolver.mm"
       ]
     },
@@ -239,12 +239,12 @@
         "-Werror=return-type",
         "-I/var/minis/shared/GlassFolder/src",
         "-I/var/minis/shared/GlassFolder/backboard",
-        "-I/tmp/gf-syntax-xd68n8ul",
+        "-I/tmp/gf-syntax-rtre1llg",
         "/var/minis/shared/GlassFolder/backboard/GFTheseusClearRenderer.mm"
       ]
     }
   ],
-  "passed": true,
+  "passed": false,
   "nativeUIKitExecuted": false,
   "MetalCompiled": false,
   "debBuilt": false

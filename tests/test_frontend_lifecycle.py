@@ -214,9 +214,10 @@ int main(void) { @autoreleasepool {
     layer.enabled=NO; GFRefresh(owner); CHECK(layer.enabled);
     // Scaling to 0.25 mid-transition stays 1.0 while active, and restores 0.25 on disable.
     layer.scale=0.25; CHECK(layer.scale==1.0);
-    // Verified 17.2 properties stay protected while active and restore on disable.
-    CHECK(layer.ignoresScreenClip && fabs(layer.marginWidth)<0.0001 && fabs(layer.zoom)<0.0001 && !layer.allowsInPlaceFiltering);
-    layer.ignoresScreenClip=NO; CHECK(layer.ignoresScreenClip);
+    // Verified 17.2 properties stay protected while active (ignoresScreenClip locked NO
+    // to prevent offscreen right/bottom black refraction) and restore on disable.
+    CHECK(!layer.ignoresScreenClip && fabs(layer.marginWidth)<0.0001 && fabs(layer.zoom)<0.0001 && !layer.allowsInPlaceFiltering);
+    layer.ignoresScreenClip=YES; CHECK(!layer.ignoresScreenClip);
     layer.marginWidth=24.0; CHECK(fabs(layer.marginWidth)<0.0001);
     layer.zoom=0.05; CHECK(fabs(layer.zoom)<0.0001);
     layer.allowsInPlaceFiltering=YES; CHECK(!layer.allowsInPlaceFiltering);

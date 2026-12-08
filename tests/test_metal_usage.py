@@ -118,7 +118,11 @@ int main(int argc, const char **argv) {
             std::vector<uint32_t> out((width + 16) * height, 0);
             [paddedDst getBytes:out.data() bytesPerRow:(width + 16) * 4
                      fromRegion:MTLRegionMake2D(0, 0, width + 16, height) mipmapLevel:0];
-            CHECK(out[(height / 2) * (width + 16) + 8 + width / 2] != 0);
+            // Top-left (0, 0) aligned viewport: left edge (x=0) and center (x=width/2) are rendered,
+            // while padded right tail beyond width stays clear (0) — no +8px centered shift!
+            CHECK(out[(height / 2) * (width + 16) + 0] != 0);
+            CHECK(out[(height / 2) * (width + 16) + width / 2] != 0);
+            CHECK(out[(height / 2) * (width + 16) + width + 8] == 0);
         }
         {
             GFFolderGeometryState zoomGeom = GFFolderUnpackGeometryState(

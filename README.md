@@ -1,8 +1,16 @@
 # Folder 27（LiquidFolder）
 
 独立文件夹背景材质插件。唯一渲染基线：**GlassSwitchDock 0.1.25 / e51729f 优化版**。
-包 ID：`com.ning.glassfolder`；版本 `0.1.11`；Author / Maintainer：`Ning`。
+包 ID：`com.ning.glassfolder`；版本 `0.1.12`；Author / Maintainer：`Ning`。
 源码仓库：`SorenNing/LiquidFolder`。原 Dock 仓库不修改。
+
+## 0.1.12 彻底根治收起末段黑边/跳变闪帧与右底出屏变黑（基于 0.1.11 两段 120fps 实机录屏像素剖析）
+- **根治文件夹滑出屏幕右侧与底部变黑（桌面与 App 资源库通用，`src/GFFolder.mm`）**：
+  - 实机录屏 `video_1FF8843E.mp4` 逐帧剖析证实顶部/左侧 0 变黑，唯独滑过右侧与底部屏幕边缘时出现 `RGB≈32`（`luminanceLift = 31/255` 叠加纯黑源像素）整片变黑；根因是 `ignoresScreenClip = YES` 让 QuartzCore 为出屏区域分配未裁切整张 `sourceTexture` 并在屏幕外右侧/底部填 `(0, 0, 0, 0)` 纯黑，经高斯模糊与玻璃内向折射（`innerOff` 最远 60pt）拉回可见区。
+  - 将 `ignoresScreenClip` 锁定为原生 `@NO`（停用时恢复原值），让 QuartzCore 硬件裁切仅采样真实在屏壁纸，彻底消除右侧与底部出屏变黑，并顺带消除开合缩放期间邻近离屏小文件夹产生 `1766×1766` 无效纹理。
+- **根治收起末段 2 帧闪帧（黑边 + 右下偏移跳回，`backboard/GFTheseusClearRenderer.h/.mm`）**：
+  - 实机录屏 `video_D7B35AC9.mp4` 两次独立收起逐像素复现出完全一致的 2 帧故障：① `c_025` / `c_024` 尺寸落在 `196..215px`（低于旧版 `+24px` 夹持门槛 `216px`），夹持提前松手把池化右底黑边画入导致 1 帧纯黑轮廓（`RGB=1..3` / `32`）；② 紧接下一帧 `c_026..027` / `c_025` 出现 `dst > src` 填充纹理，`finalPass` 旧居中视口 `(dst - src) * 0.5` 把整块玻璃向右下平移 `(+7px, +8px)` 并切掉右下亮暗边，1–2 帧后再弹回。
+  - 修复：① `GFTheseusClearRenderer.mm` `finalPass` 视口永久锚定左上角 `(0, 0, vpW, vpH)`，消除任何 `dst > src` 右下平移跳变；② `GFTheseusClearRenderer.h` 小文件夹收起过分配夹持区间由 `+24..+96px` 扩展为完整 `+4..+96px`（任一轴 `>= geomPx + 4` 即夹持至 `(0, 0, 192, 192)`），无缝覆盖 `196..288px` 至 `192px` 稳态过渡。
 
 ## 0.1.10 去掉上下黑线 + 白色高光调至 1.3× + 发热/卡顿深度优化
 - **修复桌面小文件夹收起末段闪一下（基于 0.1.9 60fps 实机逐帧剖析与 `gf-render-state.json`）**：
