@@ -9,10 +9,14 @@ lighting=importlib.util.module_from_spec(spec);spec.loader.exec_module(lighting)
 class LightingGain(unittest.TestCase):
     def test_exact_patch_scope_and_inverse(self):
         original=lighting.VENDOR.read_text();generated=lighting.transform(original)
-        self.assertEqual(sum(c for _,_,c in lighting.PATCHES),7)
+        self.assertEqual(sum(c for _,_,c in lighting.PATCHES),9)
         self.assertIn((lighting.OLD_BAND,lighting.NEW_BAND,1),lighting.PATCHES)
         self.assertIn(('    float s = -frameD;',lighting.SHADE_COMPOSITE,1),lighting.PATCHES)
+        self.assertIn((lighting.OPAQUE_FEATHER_BEFORE,lighting.OPAQUE_FEATHER_AFTER,1),lighting.PATCHES)
+        self.assertIn((lighting.OPAQUE_OUTSIDE_BEFORE,lighting.OPAQUE_OUTSIDE_AFTER,1),lighting.PATCHES)
         self.assertEqual(generated.count('gfFolderEdgeAmplitude('),6)
+        self.assertNotIn('color = half4(0.0h, 0.0h, 0.0h, half(shade));',generated)
+        self.assertIn('outsideBackdrop',generated)
         inverse=generated
         for before,after,count in reversed(lighting.PATCHES):
             self.assertEqual(inverse.count(after),count)
@@ -24,6 +28,7 @@ class LightingGain(unittest.TestCase):
             self.assertEqual(proof['edgeGlowMix'],0.8);self.assertEqual(proof['edgeGlowReductionPercent'],20)
             self.assertTrue(proof['topBottomBlackLineRemoved'])
             self.assertTrue(proof['lateralCornerContinuity'])
+            self.assertTrue(proof['opaqueBackdropOutsideSDF'])
             self.assertEqual(output.read_text(),generated)
             self.assertTrue(proof['geometryAndRefractionUnchanged'])
             self.assertTrue(proof['clearBlurUnchanged'])

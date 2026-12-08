@@ -110,7 +110,26 @@
      if (!gPipelinesByFormat) gPipelinesByFormat = [NSMutableDictionary dictionary];
  
      auto getBlur = [&](MTLPixelFormat fmt) -> NSArray * {
-@@ -183,6 +246,9 @@
+@@ -163,13 +226,11 @@
+         d.fragmentFunction = frag;
+         MTLRenderPipelineColorAttachmentDescriptor *att = d.colorAttachments[0];
+         att.pixelFormat = fmt;
+-        att.blendingEnabled = YES;
+-        att.rgbBlendOperation = MTLBlendOperationAdd;
+-        att.alphaBlendOperation = MTLBlendOperationAdd;
+-        att.sourceRGBBlendFactor = MTLBlendFactorSourceAlpha;
+-        att.sourceAlphaBlendFactor = MTLBlendFactorOne;
+-        att.destinationRGBBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
+-        att.destinationAlphaBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
++        // CABackdropLayer writes directly into an opaque destination surface
++        // (e.g. BGRA10_XR). Disabling blending guarantees every pixel inside
++        // MTLViewport is overwritten cleanly without ever blending against
++        // uninitialized MTLLoadActionDontCare black tile memory or stale pool pixels.
++        att.blendingEnabled = NO;
+         NSError *err = nil;
+         id<MTLRenderPipelineState> ps = [device newRenderPipelineStateWithDescriptor:d error:&err];
+         if (!ps) return nil;
+@@ -183,6 +244,9 @@
      outSet->blurH = blurPair[0];
      outSet->blurV = blurPair[1];
      outSet->composite = comp;
@@ -120,7 +139,7 @@
      return true;
  }
  
-@@ -254,7 +320,7 @@
+@@ -254,7 +318,7 @@
      }
  }
  
@@ -129,7 +148,7 @@
                             id<MTLRenderPipelineState> pipeline,
                             id<MTLBuffer> quadBuffer,
                             id<MTLTexture> srcTex,
-@@ -266,7 +332,7 @@
+@@ -266,7 +330,7 @@
      pass.colorAttachments[0].loadAction = MTLLoadActionDontCare;
      pass.colorAttachments[0].storeAction = MTLStoreActionStore;
      id<MTLRenderCommandEncoder> enc = [commandBuffer renderCommandEncoderWithDescriptor:pass];
@@ -138,7 +157,7 @@
      GFTheseusBlurParams blurParams;
      // Step in destination texel coordinates so half-res pass 1 bilinearly averages 2x2 source blocks in one pass.
      blurParams.texelSize = simd_make_float2(1.0f / (float)dstTex.width, 1.0f / (float)dstTex.height);
-@@ -279,6 +345,89 @@
+@@ -279,6 +343,89 @@
      [enc setFragmentBuffer:weightsBuffer offset:0 atIndex:1];
      [enc drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4];
      [enc endEncoding];
@@ -228,7 +247,7 @@
  }
  
  } // namespace
-@@ -437,9 +586,28 @@
+@@ -437,9 +584,28 @@
                                    id<MTLTexture> destinationTexture,
                                    const GFFolderGeometryState *geometry,
                                    bool isDark) {
@@ -259,7 +278,7 @@
      if (commandBuffer.status != MTLCommandBufferStatusNotEnqueued &&
          commandBuffer.status != MTLCommandBufferStatusEnqueued) return NO;
  
-@@ -447,20 +615,33 @@
+@@ -447,20 +613,33 @@
      NSUInteger srcH = sourceTexture.height;
      NSUInteger dstW = destinationTexture.width;
      NSUInteger dstH = destinationTexture.height;
@@ -304,7 +323,7 @@
      }
  
      // Run Passes 1-4 (low-frequency Gaussian blurs) at half resolution while keeping
-@@ -471,21 +652,22 @@
+@@ -471,21 +650,22 @@
      float blurScaleY = (float)blurH / (float)srcH;
      float blurPixelsPerPoint = pixelsPerPoint * 0.5f * (blurScaleX + blurScaleY);
  
@@ -331,7 +350,7 @@
  
      {
          ScopedUnfairLock guard(&gRenderLock);
-@@ -496,61 +678,143 @@
+@@ -496,61 +676,143 @@
          clearTex = EnsureClearTextureLocked(device);
          if (!quadBuffer || !clearTex) return NO;
  
@@ -510,7 +529,7 @@
      [enc setViewport:viewport];
  
      [enc setRenderPipelineState:pipes.composite];
-@@ -561,7 +825,7 @@
+@@ -561,7 +823,7 @@
      [enc setFragmentTexture:coarseTex atIndex:3];
      [enc setFragmentTexture:clearTex atIndex:4];
      [enc setFragmentBytes:&params length:sizeof(params) atIndex:0];
@@ -519,7 +538,7 @@
      [enc drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4];
      [enc endEncoding];
      return YES;
-@@ -575,7 +839,13 @@
+@@ -575,7 +837,13 @@
      gQuadBuffer = nil;
      gClear1x1 = nil;
      gPipelinesByFormat = nil;

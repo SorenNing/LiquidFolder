@@ -1,8 +1,17 @@
 # Folder 27（LiquidFolder）
 
 独立文件夹背景材质插件。唯一渲染基线：**GlassSwitchDock 0.1.25 / e51729f 优化版**。
-包 ID：`com.ning.glassfolder`；版本 `0.1.14`；Author / Maintainer：`Ning`。
+包 ID：`com.ning.glassfolder`；版本 `0.1.15`；Author / Maintainer：`Ning`。
 源码仓库：`SorenNing/LiquidFolder`。原 Dock 仓库不修改。
+
+## 0.1.15 真正命中 QuartzCore `CA::OGL::Surface` 活跃尺寸 + 根除不透明 backdrop SDF 外围 1px 纯黑线（基于 0.1.14 录屏 `video_CCC21A12.mp4`、真机日志与 QuartzCore 反汇编）
+- **根治收起末段约 8–12 帧右/底边缘消失（`after_a f_005..f_015`、`after_b f_007..f_015`，`backboard/GFBackboardRender.mm`）**：
+  - 真机 `0.1.14` `gf-render-state.json` 全部 28 条事件实测 `boundsOffset == -1`（未曾命中过一次）。反汇编 QuartzCore `CA::OGL::Context::bind_surface` 与 `create_variable_blur_mip_surface` 证实：`CA::OGL::Surface +0x30..+0x47` 依次存储 `{ backingW, backingH, worldOriginX, worldOriginY, activeW, activeH }`，其中 `worldOriginX/Y` 是屏幕/世界空间像素坐标（桌面图标常为 `(108, 602)` 或滚出左上屏为负值），而非纹理内偏移；纹理内活跃内容永远锚定在 `(0, 0, activeW, activeH)`（`texCoordOffset = (0, 0)`）。
+  - `0.1.14` 误判 `worldOriginX + activeW <= texW`，把 100% 在屏图标全部拒掉，导致动画期非 32px 倍数尺寸（如 `198×198` 落在 `224×224` 池化纹理）仍按 `224×224` 绘制、右/底边落在活跃区外被裁切（仅在 `after_b f_010` 经过 `224×224` 和归位 `192×192` 时才完整显现）。
+  - 修复：`MatchesSurfaceBoundsAt` / `MatchesSurfaceBoundsPairAt` 允许有符号世界坐标 `[-32768, 32768]` 并校核源/目标世界原点一致性（`|Δ| <= 512`），输出纹理空间 `(0, 0, activeW, activeH)`，让池化大纹理在收起全程精确对齐四边。
+- **根治圆角外侧 1px 弧形纯黑线（`close_ent_settle_zoom f_0330` `RGB=(3,0,13)`/`(7,0,13)` 与 `after_b f_010`，`backboard/GFTheseusClearRenderer.mm`、`tools/folder-lighting.py`）**：
+  - 原版 `TheseusShaders.metal` 面向透明 `MTKView` 叠层，在 `dist >= 0.5*feather` 输出 `half4(0,0,0,0)` 且 `EnsurePipelinesLocked` 开启了 `blendingEnabled = YES`。在不透明 `BGRA10_XR` `CABackdropLayer` 配合 `MTLLoadActionDontCare` 时，圆形 SDF 与系统 `kCACornerCurveContinuous` 连续超椭圆遮罩之间 1px 弯月区混入纯黑未初始化瓦片内存，显现为紧贴白边外侧的 1px 纯黑弧线。
+  - 修复：① `EnsurePipelinesLocked` 关闭 `att.blendingEnabled = NO`，确保视口内全像素完全覆写零黑底混合；② `tools/folder-lighting.py` 在 `params.glassRim.x > 0.0` 分支关闭透明羽化并让 SDF 外围保留真实实时壁纸像素（`alpha = 1.0h`），由系统原生 `CALayer.masksToBounds` 硬件连续圆角精确裁切，彻底杜绝纯黑轮廓。
 
 ## 0.1.14 原生 `CA::OGL::Surface` 活跃区域对齐 + 彻底移除 `MTLLoadActionClear` 纯黑边框（基于 0.1.13 录屏 `video_71E39C86.mp4` 与 QuartzCore 反汇编）
 - **根治收起期间右/底 1px 纯黑线（`close1 f_019/f_027`、`close3 f_019`，实测 `RGB=(3,0,13)` / `(8,3,11)`，`backboard/GFTheseusClearRenderer.h/.mm`）**：

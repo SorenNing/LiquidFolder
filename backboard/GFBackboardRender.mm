@@ -22,43 +22,88 @@ static uint32_t gSurfaceCandidateMask = 0u;
 static bool gSurfaceCandidatesInitialized = false;
 
 // Self-calibrating CA::OGL::Surface active bounds reader.
-// QuartzCore stores contiguous int32_t { backingW, backingH, originX, originY,
-// activeW, activeH } inside CA::OGL::Surface strictly before the MTLTexture
-// field (e.g. +0x30..+0x47 before MTLTexture at +0x60/+0xb0). Matching both
-// sourceSurface and destSurface against their MTLTexture dimensions locks onto
-// the exact OS-specific offset without hardcoding and re-validates every frame.
+// Verified in QuartzCore ARM64 (bind_surface / create_variable_blur_mip_surface):
+// CA::OGL::Surface stores contiguous int32_t { backingW, backingH, worldOriginX,
+// worldOriginY, activeW, activeH } strictly before the MTLTexture field (e.g.
+// +0x30..+0x47 before MTLTexture at +0x60/+0xb0). worldOriginX/Y are signed
+// screen/render-space pixel coordinates (often > backingW/H or negative when
+// scrolled off the left/top edge), while the active pixels inside MTLTexture
+// always live at texture origin (0, 0) with size (activeW, activeH). Matching
+// both sourceSurface and destSurface against their MTLTexture dimensions plus
+// world-origin coherence locks onto the exact OS-specific offset without
+// hardcoding and re-validates every frame.
 static bool MatchesSurfaceBoundsAt(const void *surface, ptrdiff_t offset,
                                    NSUInteger texW, NSUInteger texH,
-                                   GFSurfaceRect *outRect) {
+                                   GFSurfaceRect *outRect,
+                                   int32_t *outWorldX = nullptr,
+                                   int32_t *outWorldY = nullptr) {
     if (!surface || offset < 0x08 || texW == 0 || texH == 0 ||
         texW > 8192u || texH > 8192u) return false;
     int32_t f[6] = {};
     memcpy(f, (const char *)surface + offset, sizeof(f));
     if (f[0] != (int32_t)texW || f[1] != (int32_t)texH) return false;
-    if (f[2] < 0 || f[3] < 0 || f[4] <= 0 || f[5] <= 0) return false;
-    if ((int64_t)f[2] + (int64_t)f[4] > (int64_t)texW) return false;
-    if ((int64_t)f[3] + (int64_t)f[5] > (int64_t)texH) return false;
-    if (outRect) *outRect = {(uint64_t)f[2], (uint64_t)f[3], (uint64_t)f[4], (uint64_t)f[5]};
+    if (f[2] < -32768 || f[2] > 32768 || f[3] < -32768 || f[3] > 32768) return false;
+    if (f[4] <= 0 || f[5] <= 0) return false;
+    if (f[4] > (int32_t)texW || f[5] > (int32_t)texH) return false;
+    if (outRect) *outRect = {0ULL, 0ULL, (uint64_t)f[4], (uint64_t)f[5]};
+    if (outWorldX) *outWorldX = f[2];
+    if (outWorldY) *outWorldY = f[3];
+    return true;
+}
+
+static bool MatchesSurfaceBoundsPairAt(const void *srcSurface, NSUInteger srcTexW, NSUInteger srcTexH,
+                                       const void *dstSurface, NSUInteger dstTexW, NSUInteger dstTexH,
+                                       ptrdiff_t offset,
+                                       GFSurfaceRect *outSrc, GFSurfaceRect *outDst,
+                                       int32_t *outSrcWorldX = nullptr, int32_t *outSrcWorldY = nullptr,
+                                       int32_t *outDstWorldX = nullptr, int32_t *outDstWorldY = nullptr) {
+    GFSurfaceRect s{}, d{};
+    int32_t sx = 0, sy = 0, dx = 0, dy = 0;
+    if (!MatchesSurfaceBoundsAt(srcSurface, offset, srcTexW, srcTexH, &s, &sx, &sy) ||
+        !MatchesSurfaceBoundsAt(dstSurface, offset, dstTexW, dstTexH, &d, &dx, &dy)) {
+        return false;
+    }
+    int64_t diffX = (int64_t)sx - (int64_t)dx;
+    int64_t diffY = (int64_t)sy - (int64_t)dy;
+    if (diffX < -512 || diffX > 512 || diffY < -512 || diffY > 512) return false;
+    if (outSrc) *outSrc = s;
+    if (outDst) *outDst = d;
+    if (outSrcWorldX) *outSrcWorldX = sx;
+    if (outSrcWorldY) *outSrcWorldY = sy;
+    if (outDstWorldX) *outDstWorldX = dx;
+    if (outDstWorldY) *outDstWorldY = dy;
     return true;
 }
 
 static ptrdiff_t ResolveSurfaceBoundsPair(const void *srcSurface, NSUInteger srcTexW, NSUInteger srcTexH,
                                           const void *dstSurface, NSUInteger dstTexW, NSUInteger dstTexH,
                                           ptrdiff_t maxTextureOffset,
-                                          GFSurfaceRect *outSrc, GFSurfaceRect *outDst) {
+                                          GFSurfaceRect *outSrc, GFSurfaceRect *outDst,
+                                          int32_t *outSrcWorldX = nullptr, int32_t *outSrcWorldY = nullptr,
+                                          int32_t *outDstWorldX = nullptr, int32_t *outDstWorldY = nullptr) {
     *outSrc = {0, 0, (uint64_t)srcTexW, (uint64_t)srcTexH};
     *outDst = {0, 0, (uint64_t)dstTexW, (uint64_t)dstTexH};
+    if (outSrcWorldX) *outSrcWorldX = 0;
+    if (outSrcWorldY) *outSrcWorldY = 0;
+    if (outDstWorldX) *outDstWorldX = 0;
+    if (outDstWorldY) *outDstWorldY = 0;
     const ptrdiff_t maxOffset = maxTextureOffset - 24;
     if (!srcSurface || !dstSurface || maxOffset < 0x08) return -1;
 
     ptrdiff_t locked = gSurfaceBoundsOffset.load(std::memory_order_acquire);
     if (locked >= 0) {
         GFSurfaceRect s{}, d{};
+        int32_t sx = 0, sy = 0, dx = 0, dy = 0;
         if (locked <= maxOffset &&
-            MatchesSurfaceBoundsAt(srcSurface, locked, srcTexW, srcTexH, &s) &&
-            MatchesSurfaceBoundsAt(dstSurface, locked, dstTexW, dstTexH, &d)) {
+            MatchesSurfaceBoundsPairAt(srcSurface, srcTexW, srcTexH,
+                                       dstSurface, dstTexW, dstTexH,
+                                       locked, &s, &d, &sx, &sy, &dx, &dy)) {
             *outSrc = s;
             *outDst = d;
+            if (outSrcWorldX) *outSrcWorldX = sx;
+            if (outSrcWorldY) *outSrcWorldY = sy;
+            if (outDstWorldX) *outDstWorldX = dx;
+            if (outDstWorldY) *outDstWorldY = dy;
             return locked;
         }
         return -1;
@@ -67,8 +112,9 @@ static ptrdiff_t ResolveSurfaceBoundsPair(const void *srcSurface, NSUInteger src
     uint32_t frameMask = 0u;
     uint32_t validSlots = 0u;
     for (ptrdiff_t off = 0x08; off <= maxOffset && validSlots < 31u; off += 4, ++validSlots) {
-        if (MatchesSurfaceBoundsAt(srcSurface, off, srcTexW, srcTexH, nullptr) &&
-            MatchesSurfaceBoundsAt(dstSurface, off, dstTexW, dstTexH, nullptr)) {
+        if (MatchesSurfaceBoundsPairAt(srcSurface, srcTexW, srcTexH,
+                                       dstSurface, dstTexW, dstTexH,
+                                       off, nullptr, nullptr)) {
             frameMask |= (1u << validSlots);
         }
     }
@@ -101,10 +147,16 @@ static ptrdiff_t ResolveSurfaceBoundsPair(const void *srcSurface, NSUInteger src
 
     if (chosen >= 0 && chosen <= maxOffset) {
         GFSurfaceRect s{}, d{};
-        if (MatchesSurfaceBoundsAt(srcSurface, chosen, srcTexW, srcTexH, &s) &&
-            MatchesSurfaceBoundsAt(dstSurface, chosen, dstTexW, dstTexH, &d)) {
+        int32_t sx = 0, sy = 0, dx = 0, dy = 0;
+        if (MatchesSurfaceBoundsPairAt(srcSurface, srcTexW, srcTexH,
+                                       dstSurface, dstTexW, dstTexH,
+                                       chosen, &s, &d, &sx, &sy, &dx, &dy)) {
             *outSrc = s;
             *outDst = d;
+            if (outSrcWorldX) *outSrcWorldX = sx;
+            if (outSrcWorldY) *outSrcWorldY = sy;
+            if (outDstWorldX) *outDstWorldX = dx;
+            if (outDstWorldY) *outDstWorldY = dy;
             return chosen;
         }
     }
@@ -208,6 +260,7 @@ struct GFTextureDiagnostic {
 struct GFRenderSnapshot {
     GFTextureDiagnostic source{}, destination{};
     GFSurfaceRect sourceRect{}, destinationRect{};
+    int32_t srcWorldX = 0, srcWorldY = 0, dstWorldX = 0, dstWorldY = 0;
     ptrdiff_t boundsOffset = -1;
     GFFolderGeometryState geometry{};
     bool commandPresent = false, commandHasDevice = false;
@@ -269,6 +322,8 @@ static void GFRenderDiagnostic(GFRenderFailure reason, uint32_t slot, GFRenderSn
         [events addObject:@{@"reason": @(names[reason]), @"slot": @(slot), @"time": @(timestamp),
             @"source": GFTextureReport(snapshot.source), @"destination": GFTextureReport(snapshot.destination),
             @"boundsOffset": @(snapshot.boundsOffset),
+            @"sourceWorldOrigin": @[@(snapshot.srcWorldX), @(snapshot.srcWorldY)],
+            @"destinationWorldOrigin": @[@(snapshot.dstWorldX), @(snapshot.dstWorldY)],
             @"sourceRect": @{@"x": @(sr.x), @"y": @(sr.y), @"w": @(sr.w), @"h": @(sr.h)},
             @"destinationRect": @{@"x": @(dr.x), @"y": @(dr.y), @"w": @(dr.w), @"h": @(dr.h)},
             @"geometry": @{@"valid": @(g.valid), @"widthPt": @(g.widthPt), @"heightPt": @(g.heightPt),
@@ -277,7 +332,7 @@ static void GFRenderDiagnostic(GFRenderFailure reason, uint32_t slot, GFRenderSn
             @"commandPresent": @(snapshot.commandPresent), @"commandHasDevice": @(snapshot.commandHasDevice),
             @"commandStatus": @(snapshot.commandStatus), @"sourceChangedByStock": @(snapshot.sourceChangedByStock),
             @"commandChangedByStock": @(snapshot.commandChangedByStock), @"commandChangedByStop": @(snapshot.commandChangedByStop)}];
-        NSDictionary *report = @{@"version": @"0.1.14", @"policy": @"skip-frame-retain-replacement",
+        NSDictionary *report = @{@"version": @"0.1.15", @"policy": @"skip-frame-retain-replacement",
                                   @"events": events};
         NSData *data = [NSJSONSerialization dataWithJSONObject:report options:0 error:nil];
         [data writeToFile:@GF_FOLDER_RENDER_DIAGNOSTIC_PATH options:NSDataWritingAtomic error:nil];
@@ -330,12 +385,17 @@ static void ExecuteRender(const RenderCall &a) {
     // Defer diagnostic ObjC property queries (pixelFormat/usage/device/status)
     // until a failure occurs or while the bounded 8-slot success budget is open.
     GFSurfaceRect srcRect{}, dstRect{};
+    int32_t srcWorldX = 0, srcWorldY = 0, dstWorldX = 0, dstWorldY = 0;
     ptrdiff_t boundsOffset = -1;
     auto buildSnapshot = [&]() -> GFRenderSnapshot {
         GFRenderSnapshot s{};
         s.geometry = geometry;
         s.sourceRect = srcRect;
         s.destinationRect = dstRect;
+        s.srcWorldX = srcWorldX;
+        s.srcWorldY = srcWorldY;
+        s.dstWorldX = dstWorldX;
+        s.dstWorldY = dstWorldY;
         s.boundsOffset = boundsOffset;
         s.sourceChangedByStock = sourceChangedByStock;
         s.commandChangedByStock = commandChangedByStock;
@@ -362,7 +422,8 @@ static void ExecuteRender(const RenderCall &a) {
         ? layout.sourceTextureOffset : layout.destinationTextureOffset;
     boundsOffset = ResolveSurfaceBoundsPair(a.surface, srcW, srcH,
                                             destSurface, dstW, dstH,
-                                            minTexOff, &srcRect, &dstRect);
+                                            minTexOff, &srcRect, &dstRect,
+                                            &srcWorldX, &srcWorldY, &dstWorldX, &dstWorldY);
     GFTheseusSurfaceStatus surfaceStatus = GFTheseusResolveSurfaceRects(
         srcW, srcH, &srcRect, dstW, dstH, &dstRect, &geometry, nullptr);
     if (surfaceStatus != GFTheseusSurfaceLocal) {

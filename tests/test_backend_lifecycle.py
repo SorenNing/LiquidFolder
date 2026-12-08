@@ -568,11 +568,12 @@ static void GFPooledSurfaceActiveBounds() {
     GFFixture fixture(3);
     gPacked[3] = GFFolderPackGeometryState(64, 64, 14.375f, 3, false, false);
     gChanged[3] = true;
-    // Pooled 256x256 backing textures carrying active 192x192 sub-rects.
-    fixture.source->testWidth = fixture.source->testHeight = 256;
-    fixture.destination->testWidth = fixture.destination->testHeight = 256;
-    int32_t sb[6] = {256, 256, 8, 12, 192, 192};
-    int32_t db[6] = {256, 256, 4, 6, 192, 192};
+    // Real iOS 17.2.1 closing folder on Home Screen: pooled 224x224 backing textures
+    // at screen-space worldOrigin (108, 602) carrying active 198x198 pixels at texture (0, 0).
+    fixture.source->testWidth = fixture.source->testHeight = 224;
+    fixture.destination->testWidth = fixture.destination->testHeight = 224;
+    int32_t sb[6] = {224, 224, 108, 602, 198, 198};
+    int32_t db[6] = {224, 224, 108, 602, 198, 198};
     memcpy(fixture.sourceSurface.bounds, sb, sizeof(sb));
     memcpy(fixture.destinationSurface.bounds, db, sizeof(db));
     unsigned before = gRenderCalls;
@@ -580,16 +581,31 @@ static void GFPooledSurfaceActiveBounds() {
     CHECK(gRenderCalls == before + 1);
     CHECK(gSurfaceBoundsOffset.load() == 0x30);
     const GFObservation &obs = gObservations.back();
-    CHECK(obs.sourceRect.x == 8 && obs.sourceRect.y == 12 &&
-          obs.sourceRect.w == 192 && obs.sourceRect.h == 192);
-    CHECK(obs.destinationRect.x == 4 && obs.destinationRect.y == 6 &&
-          obs.destinationRect.w == 192 && obs.destinationRect.h == 192);
-    // Exact f_019 close-settle case: src 192x192 -> dst 194x194 full destination.
+    CHECK(obs.sourceRect.x == 0 && obs.sourceRect.y == 0 &&
+          obs.sourceRect.w == 198 && obs.sourceRect.h == 198);
+    CHECK(obs.destinationRect.x == 0 && obs.destinationRect.y == 0 &&
+          obs.destinationRect.w == 198 && obs.destinationRect.h == 198);
+    // Negative worldOrigin when scrolled partially off the left/top screen edge.
+    fixture.restore();
+    fixture.source->testWidth = 192; fixture.source->testHeight = 192;
+    fixture.destination->testWidth = 192; fixture.destination->testHeight = 192;
+    int32_t sbNeg[6] = {192, 192, -64, 602, 128, 192};
+    int32_t dbNeg[6] = {192, 192, -64, 602, 128, 192};
+    memcpy(fixture.sourceSurface.bounds, sbNeg, sizeof(sbNeg));
+    memcpy(fixture.destinationSurface.bounds, dbNeg, sizeof(dbNeg));
+    before = gRenderCalls;
+    fixture.run();
+    CHECK(gRenderCalls == before + 1);
+    CHECK(gObservations.back().sourceRect.x == 0 && gObservations.back().sourceRect.y == 0 &&
+          gObservations.back().sourceRect.w == 128 && gObservations.back().sourceRect.h == 192);
+    CHECK(gObservations.back().destinationRect.x == 0 && gObservations.back().destinationRect.y == 0 &&
+          gObservations.back().destinationRect.w == 128 && gObservations.back().destinationRect.h == 192);
+    // Exact f_019 close-settle case: src 192x192 -> dst 194x194 at screen origin (108, 602).
     fixture.restore();
     fixture.source->testWidth = fixture.source->testHeight = 192;
     fixture.destination->testWidth = fixture.destination->testHeight = 194;
-    int32_t sb2[6] = {192, 192, 0, 0, 192, 192};
-    int32_t db2[6] = {194, 194, 0, 0, 194, 194};
+    int32_t sb2[6] = {192, 192, 108, 602, 192, 192};
+    int32_t db2[6] = {194, 194, 108, 602, 194, 194};
     memcpy(fixture.sourceSurface.bounds, sb2, sizeof(sb2));
     memcpy(fixture.destinationSurface.bounds, db2, sizeof(db2));
     before = gRenderCalls;
@@ -961,7 +977,7 @@ class BackendLifecycle(unittest.TestCase):
                      "source-usage", "destination-usage", "stop-encoder-unavailable"):
             self.assertIn('"' + name + '"', backend)
         self.assertNotIn('"texture-compatibility"', backend)
-        self.assertIn('@"version": @"0.1.14"', backend)
+        self.assertIn('@"version": @"0.1.15"', backend)
         self.assertIn("ResolveSurfaceBoundsPair", backend)
         self.assertNotIn("MTLLoadActionClear", renderer)
         self.assertIn("recorded[GF_FOLDER_MAX_SLOTS]", backend)

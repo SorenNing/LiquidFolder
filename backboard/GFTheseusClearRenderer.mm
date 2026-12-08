@@ -226,13 +226,11 @@ static bool EnsurePipelinesLocked(id<MTLDevice> device,
         d.fragmentFunction = frag;
         MTLRenderPipelineColorAttachmentDescriptor *att = d.colorAttachments[0];
         att.pixelFormat = fmt;
-        att.blendingEnabled = YES;
-        att.rgbBlendOperation = MTLBlendOperationAdd;
-        att.alphaBlendOperation = MTLBlendOperationAdd;
-        att.sourceRGBBlendFactor = MTLBlendFactorSourceAlpha;
-        att.sourceAlphaBlendFactor = MTLBlendFactorOne;
-        att.destinationRGBBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
-        att.destinationAlphaBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
+        // CABackdropLayer writes directly into an opaque destination surface
+        // (e.g. BGRA10_XR). Disabling blending guarantees every pixel inside
+        // MTLViewport is overwritten cleanly without ever blending against
+        // uninitialized MTLLoadActionDontCare black tile memory or stale pool pixels.
+        att.blendingEnabled = NO;
         NSError *err = nil;
         id<MTLRenderPipelineState> ps = [device newRenderPipelineStateWithDescriptor:d error:&err];
         if (!ps) return nil;

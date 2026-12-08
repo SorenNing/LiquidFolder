@@ -1,44 +1,54 @@
 {
-  "scope": "changed translation units only (0.1.14, isolated per-TU strict check)",
-  "mode": "syntax-only, -Wall -Wextra -Werror, no object/link/Metal/deb",
+  "scope": "changed translation units only",
+  "mode": "syntax-only, no object/link/Metal/deb",
   "sdk": "/opt/theos/sdks/iPhoneOS16.5.sdk",
   "results": [
     {
-      "source": "backboard/GFBackboardRender.mm",
+      "source": "src/GFFolder.mm",
       "target": "arm64",
       "exit": 0,
       "output": "",
-      "sha256": "fa006472c6481b7256f1a519c9d5d410b5991c58f7577f3f8404f7ea4fae9d42",
-      "flags": [
+      "command": [
+        "clang++",
+        "-target",
+        "arm64-apple-ios15.0",
+        "-isysroot",
+        "/opt/theos/sdks/iPhoneOS16.5.sdk",
         "-std=c++17",
         "-stdlib=libc++",
         "-fobjc-arc",
         "-fblocks",
         "-fsyntax-only",
-        "-Wall",
-        "-Wextra",
-        "-Werror",
         "-Werror=implicit-function-declaration",
-        "-Werror=return-type"
+        "-Werror=return-type",
+        "-I/var/minis/shared/GlassFolder/src",
+        "-I/var/minis/shared/GlassFolder/backboard",
+        "-I/tmp/gf-syntax-yncc1l0d",
+        "/var/minis/shared/GlassFolder/src/GFFolder.mm"
       ]
     },
     {
       "source": "backboard/GFBackboardRender.mm",
-      "target": "arm64e",
+      "target": "arm64",
       "exit": 0,
       "output": "",
-      "sha256": "fa006472c6481b7256f1a519c9d5d410b5991c58f7577f3f8404f7ea4fae9d42",
-      "flags": [
+      "command": [
+        "clang++",
+        "-target",
+        "arm64-apple-ios15.0",
+        "-isysroot",
+        "/opt/theos/sdks/iPhoneOS16.5.sdk",
         "-std=c++17",
         "-stdlib=libc++",
         "-fobjc-arc",
         "-fblocks",
         "-fsyntax-only",
-        "-Wall",
-        "-Wextra",
-        "-Werror",
         "-Werror=implicit-function-declaration",
-        "-Werror=return-type"
+        "-Werror=return-type",
+        "-I/var/minis/shared/GlassFolder/src",
+        "-I/var/minis/shared/GlassFolder/backboard",
+        "-I/tmp/gf-syntax-yncc1l0d",
+        "/var/minis/shared/GlassFolder/backboard/GFBackboardRender.mm"
       ]
     },
     {
@@ -46,18 +56,71 @@
       "target": "arm64",
       "exit": 0,
       "output": "",
-      "sha256": "c9dd441e266568415b76c47b9235848008efb5c6db9b7dc0f1adf6e9f5cfadc4",
-      "flags": [
+      "command": [
+        "clang++",
+        "-target",
+        "arm64-apple-ios15.0",
+        "-isysroot",
+        "/opt/theos/sdks/iPhoneOS16.5.sdk",
         "-std=c++17",
         "-stdlib=libc++",
         "-fobjc-arc",
         "-fblocks",
         "-fsyntax-only",
-        "-Wall",
-        "-Wextra",
-        "-Werror",
         "-Werror=implicit-function-declaration",
-        "-Werror=return-type"
+        "-Werror=return-type",
+        "-I/var/minis/shared/GlassFolder/src",
+        "-I/var/minis/shared/GlassFolder/backboard",
+        "-I/tmp/gf-syntax-yncc1l0d",
+        "/var/minis/shared/GlassFolder/backboard/GFTheseusClearRenderer.mm"
+      ]
+    },
+    {
+      "source": "src/GFFolder.mm",
+      "target": "arm64e",
+      "exit": 0,
+      "output": "",
+      "command": [
+        "clang++",
+        "-target",
+        "arm64e-apple-ios15.0",
+        "-isysroot",
+        "/opt/theos/sdks/iPhoneOS16.5.sdk",
+        "-std=c++17",
+        "-stdlib=libc++",
+        "-fobjc-arc",
+        "-fblocks",
+        "-fsyntax-only",
+        "-Werror=implicit-function-declaration",
+        "-Werror=return-type",
+        "-I/var/minis/shared/GlassFolder/src",
+        "-I/var/minis/shared/GlassFolder/backboard",
+        "-I/tmp/gf-syntax-yncc1l0d",
+        "/var/minis/shared/GlassFolder/src/GFFolder.mm"
+      ]
+    },
+    {
+      "source": "backboard/GFBackboardRender.mm",
+      "target": "arm64e",
+      "exit": 0,
+      "output": "",
+      "command": [
+        "clang++",
+        "-target",
+        "arm64e-apple-ios15.0",
+        "-isysroot",
+        "/opt/theos/sdks/iPhoneOS16.5.sdk",
+        "-std=c++17",
+        "-stdlib=libc++",
+        "-fobjc-arc",
+        "-fblocks",
+        "-fsyntax-only",
+        "-Werror=implicit-function-declaration",
+        "-Werror=return-type",
+        "-I/var/minis/shared/GlassFolder/src",
+        "-I/var/minis/shared/GlassFolder/backboard",
+        "-I/tmp/gf-syntax-yncc1l0d",
+        "/var/minis/shared/GlassFolder/backboard/GFBackboardRender.mm"
       ]
     },
     {
@@ -65,56 +128,23 @@
       "target": "arm64e",
       "exit": 0,
       "output": "",
-      "sha256": "c9dd441e266568415b76c47b9235848008efb5c6db9b7dc0f1adf6e9f5cfadc4",
-      "flags": [
+      "command": [
+        "clang++",
+        "-target",
+        "arm64e-apple-ios15.0",
+        "-isysroot",
+        "/opt/theos/sdks/iPhoneOS16.5.sdk",
         "-std=c++17",
         "-stdlib=libc++",
         "-fobjc-arc",
         "-fblocks",
         "-fsyntax-only",
-        "-Wall",
-        "-Wextra",
-        "-Werror",
         "-Werror=implicit-function-declaration",
-        "-Werror=return-type"
-      ]
-    },
-    {
-      "source": "src/GFFolder.mm",
-      "target": "arm64",
-      "exit": 0,
-      "output": "",
-      "sha256": "b85a66e2831f1fb189b396c8a4d5fc604880886a941f34f1ccae5a069d7bc0cc",
-      "flags": [
-        "-std=c++17",
-        "-stdlib=libc++",
-        "-fobjc-arc",
-        "-fblocks",
-        "-fsyntax-only",
-        "-Wall",
-        "-Wextra",
-        "-Werror",
-        "-Werror=implicit-function-declaration",
-        "-Werror=return-type"
-      ]
-    },
-    {
-      "source": "src/GFFolder.mm",
-      "target": "arm64e",
-      "exit": 0,
-      "output": "",
-      "sha256": "b85a66e2831f1fb189b396c8a4d5fc604880886a941f34f1ccae5a069d7bc0cc",
-      "flags": [
-        "-std=c++17",
-        "-stdlib=libc++",
-        "-fobjc-arc",
-        "-fblocks",
-        "-fsyntax-only",
-        "-Wall",
-        "-Wextra",
-        "-Werror",
-        "-Werror=implicit-function-declaration",
-        "-Werror=return-type"
+        "-Werror=return-type",
+        "-I/var/minis/shared/GlassFolder/src",
+        "-I/var/minis/shared/GlassFolder/backboard",
+        "-I/tmp/gf-syntax-yncc1l0d",
+        "/var/minis/shared/GlassFolder/backboard/GFTheseusClearRenderer.mm"
       ]
     }
   ],

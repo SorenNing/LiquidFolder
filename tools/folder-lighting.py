@@ -115,6 +115,19 @@ GLOW_COMPOSITE='''    if (light > 0.0) {
         float3 glowed = clamp(color + gfFolderEdgeAmplitude(light) * (glassVibrancy(color, params.glassHighlight) - color), 0.0, 1.0);
         color = mix(baseClamped, glowed, 0.8);
     }'''
+OPAQUE_FEATHER_BEFORE='''        if (dist < 0.5 * feather) {
+            if (feather > 0.0) {
+                color.a *= half(clamp(0.5 - dist / feather, 0.0, 1.0));
+            }
+        } else if (params.glassRim.x > 0.0) {'''
+OPAQUE_FEATHER_AFTER='''        if (dist < 0.5 * feather) {
+            if (feather > 0.0 && params.glassRim.x <= 0.0) {
+                color.a *= half(clamp(0.5 - dist / feather, 0.0, 1.0));
+            }
+        } else if (params.glassRim.x > 0.0) {'''
+OPAQUE_OUTSIDE_BEFORE='            color = half4(0.0h, 0.0h, 0.0h, half(shade));'
+OPAQUE_OUTSIDE_AFTER='''            float3 outsideBackdrop = float3(sourceTexture.sample(textureSampler, in.texCoord).rgb) * (1.0 - shade);
+            color = half4(half3(clamp(outsideBackdrop, 0.0, 1.0)), 1.0h);'''
 # Counts are pinned so an upstream change cannot silently patch a wrong branch.
 PATCHES=(
  ('static half4 glassRimComposite(',HELPER+'static half4 glassRimComposite(',1),
@@ -126,6 +139,8 @@ PATCHES=(
  ('    float s = -frameD;',SHADE_COMPOSITE,1),
  ('    color += light * (glassVibrancy(color, params.glassHighlight) - color);',
   GLOW_COMPOSITE,1),
+ (OPAQUE_FEATHER_BEFORE,OPAQUE_FEATHER_AFTER,1),
+ (OPAQUE_OUTSIDE_BEFORE,OPAQUE_OUTSIDE_AFTER,1),
 )
 def transform(source):
     out=source
@@ -139,7 +154,7 @@ def build(output):
     output=Path(output);output.write_text(generated)
     return {'gain':GAIN,'edgeGlowMix':EDGE_GLOW_MIX,'edgeGlowReductionPercent':20,
             'increasePercent':30,'previousGain':1.728,'topBottomBlackLineRemoved':True,
-            'lateralCornerContinuity':True,'vendorSHA256':hashlib.sha256(raw).hexdigest(),
+            'lateralCornerContinuity':True,'opaqueBackdropOutsideSDF':True,'vendorSHA256':hashlib.sha256(raw).hexdigest(),
             'generatedSHA256':hashlib.sha256(generated.encode()).hexdigest(),
             'patchSites':sum(count for _,_,count in PATCHES),
             'effects':['native rim line and glow','GlassPlatter analytic edgeShadeLayer',

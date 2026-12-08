@@ -247,7 +247,19 @@ int main(int argc, const char **argv) {
                     CHECK(out[230 * 256 + 230] == 0xff112233u);
                     CHECK(out[102 * 256 + 206] == 0xff112233u);
                     CHECK(out[206 * 256 + 102] == 0xff112233u);
-                    puts("PASS real Metal 0.1.14 pooled 256x256 active 205x205 sub-rect LoadActionLoad");
+                    // 0.1.15 opaque backdrop outside circular SDF: corners of active (0,0,205,205)
+                    // must preserve live non-black source backdrop (alpha=0xff, RGB != 0) so
+                    // Apple's kCACornerCurveContinuous mask never exposes a 1px curved black outline.
+                    auto checkLiveCorner = [&](NSUInteger cx, NSUInteger cy) {
+                        uint32_t p = out[cy * 256 + cx];
+                        uint8_t b = p & 0xffu, g = (p >> 8) & 0xffu, r = (p >> 16) & 0xffu, a = (p >> 24) & 0xffu;
+                        CHECK(a == 0xffu && r >= 0x18u && g >= 0x50u && b >= 0x90u);
+                    };
+                    checkLiveCorner(0, 0);
+                    checkLiveCorner(204, 0);
+                    checkLiveCorner(0, 204);
+                    checkLiveCorner(204, 204);
+                    puts("PASS real Metal 0.1.15 pooled 256x256 active 205x205 sub-rect + opaque non-black SDF corners");
                 }
                 {
                     id<MTLTexture> s = makeTex(171, 172, MTLTextureUsageShaderRead, 0xff2060a0);
