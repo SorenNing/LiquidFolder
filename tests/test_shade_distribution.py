@@ -15,11 +15,11 @@ class ShadeDistribution(unittest.TestCase):
         generated = lighting.transform(lighting.VENDOR.read_text())
         helpers = generated[generated.index('static float gfFolderEdgeAmplitude('):
                             generated.index('static half4 glassRimComposite(')]
-        # Mutate only the angular weight back to uniform 1.0f; execute the same
-        # production coverage, distance bands, soft shade and 1.3x gain for both.
-        weight = 'float edgeWeight = nx2 * nx2 * nx2;'
+        # Mutate only the angular weight back to legacy normalX^6 (which dropped 45° corners to 12.5%);
+        # execute the same production coverage, distance bands, soft shade and 1.3x gain for both.
+        weight = '    float t = clamp((abs(normalX) - 0.08f) / 0.37f, 0.0f, 1.0f);\n    float edgeWeight = t * t * (3.0f - 2.0f * t);'
         self.assertEqual(helpers.count(weight), 1)
-        legacy = helpers.replace(weight, 'float edgeWeight = 1.0f;')
+        legacy = helpers.replace(weight, '    float edgeWeight = nx2 * nx2 * nx2;')
         source = r'''
 #include <algorithm>
 #include <cmath>
@@ -54,10 +54,11 @@ int main() {
        float opacity=clamp(current::gfFolderEdgeAmplitude(a),0.0f,1.0f);
        require(opacity==0.0f,"top/bottom opacity strictly zero");
      }
-     // Negative control: old uniform weight painted non-zero black line on top/bottom.
-     float oldTop=legacy::gfFolderPlatterShadeAlpha(d,0,1,dark);
-     require(std::abs(oldTop-expected)<1e-7f,"legacy uniform top landmark");
-     require(oldTop>0.1f,"legacy must fail zero top/bottom black-line invariant");
+     // Negative control: old normalX^6 dropped 45° corner junctions to 12.5% of lateral strength.
+     float cornerCurrent=current::gfFolderPlatterShadeAlpha(1.0f,std::cos(pi/4),std::sin(pi/4),dark);
+     float cornerLegacy=legacy::gfFolderPlatterShadeAlpha(1.0f,std::cos(pi/4),std::sin(pi/4),dark);
+     require(std::abs(cornerCurrent-(first+second)*0.5f)<2e-6f,"45-deg corner matches lateral 100%");
+     require(cornerLegacy < cornerCurrent * 0.2f,"legacy normalX^6 must fail corner continuity invariant");
      ++rejected;
    }
    // Entire original left/right profile preserved identically.
@@ -69,10 +70,11 @@ int main() {
    for (int angle=0;angle<720;++angle) {
      double theta=angle*pi/360;
      float nx=std::cos(theta), ny=std::sin(theta);
-     float nx2=nx*nx, w=nx2*nx2*nx2;
+     float t=clamp((std::abs(nx)-0.08f)/0.37f,0.0f,1.0f);
+     float w=t*t*(3.0f-2.0f*t);
      float expectedAt1=(w>0.0001f) ? (first+second)*0.5f*w : 0.0f;
      require(std::abs(current::gfFolderPlatterShadeAlpha(1,nx,ny,dark)-
-                      expectedAt1)<2e-6f,"smooth normalX^6 angular profile at d=1");
+                      expectedAt1)<2e-6f,"smoothstep[0.08,0.45] angular profile at d=1");
      for (int i=6;i<=22;++i) {
        float d=i*0.125f;
        float a=current::gfFolderPlatterShadeAlpha(d,nx,ny,dark);
@@ -86,16 +88,15 @@ int main() {
        require(current::gfFolderPlatterShadeAlpha(d,nx,ny,dark)==
                legacy::gfFolderPlatterShadeAlpha(d,nx,ny,dark),"interior soft shade preserved");
    }
-   // 45-degree corner AA with normalX^6 = (0.5)^3 = 0.125.
+   // 45-degree and 60-degree corner junctions hold full edgeWeight = 1.0 (zero drop-off!).
    const double tail=std::pow(std::sqrt(0.5)-0.25,2);
    for (int quadrant=0;quadrant<4;++quadrant) {
      double theta=pi/4+quadrant*pi/2;
      float nx=std::cos(theta), ny=std::sin(theta);
-     float w=std::pow(nx*nx,3);
      require(std::abs(current::gfFolderPlatterShadeAlpha(0.75f,nx,ny,dark)-
-                      (first*(1-tail)+second*tail)*w)<2e-6,"corner first-band AA");
+                      (first*(1-tail)+second*tail))<2e-6,"45-deg corner first-band AA at full 1.0 weight");
      require(std::abs(current::gfFolderPlatterShadeAlpha(2.25f,nx,ny,dark)-
-                      second*tail*w)<2e-6,"corner second-band AA");
+                      second*tail)<2e-6,"45-deg corner second-band AA at full 1.0 weight");
      require(current::gfFolderPlatterShadeAlpha(2.75f,nx,ny,dark)==0,
              "no widened outer footprint");
    }

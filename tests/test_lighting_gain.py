@@ -21,7 +21,9 @@ class LightingGain(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix='gf-lighting-proof-') as d:
             output=Path(d)/'Folder.metal';proof=lighting.build(output)
             self.assertEqual(proof['increasePercent'],30);self.assertEqual(proof['gain'],1.3)
+            self.assertEqual(proof['edgeGlowMix'],0.8);self.assertEqual(proof['edgeGlowReductionPercent'],20)
             self.assertTrue(proof['topBottomBlackLineRemoved'])
+            self.assertTrue(proof['lateralCornerContinuity'])
             self.assertEqual(output.read_text(),generated)
             self.assertTrue(proof['geometryAndRefractionUnchanged'])
             self.assertTrue(proof['clearBlurUnchanged'])
@@ -43,12 +45,13 @@ class LightingGain(unittest.TestCase):
         native=generated[generated.index('static half4 glassRimComposite('):generated.index('// MARK: - Glass Rendering')]
         for expression in ('gfFolderPlatterShadeAlpha(frameD, n.x, n.y, params.glassHighlight.w < 0.5)',
                            'color *= 1.0 - clamp(gfFolderEdgeAmplitude(shadeAlpha), 0.0, 1.0);',
-                           'color += gfFolderEdgeAmplitude(light) *',
+                           'float3 glowed = clamp(color + gfFolderEdgeAmplitude(light) * (glassVibrancy(color, params.glassHighlight) - color), 0.0, 1.0);',
+                           'color = mix(baseClamped, glowed, 0.8);',
                            'gfFolderEdgeAmplitude(params.glassShadow.x)',
                            'gfFolderEdgeAmplitude(params.glassShadow.y)'):
             self.assertEqual(native.count(expression),1)
         self.assertNotIn('GLASS_BAND_EXTENT_PT',native) # no double dark side band
-        self.assertLess(native.index('gfFolderPlatterShadeAlpha('),native.index('color += gfFolderEdgeAmplitude(light)'))
+        self.assertLess(native.index('gfFolderPlatterShadeAlpha('),native.index('color = mix(baseClamped, glowed, 0.8);'))
         self.assertEqual(generated.count('glassDropShadow(dropD, params.glassShadow.z, gfFolderEdgeAmplitude(params.glassShadow.y))'),2)
         # Theseus Clear enters the native-glass branch, not the generic rimGlow branch.
         renderer=(P/'backboard/GFTheseusClearRenderer.mm').read_text()
@@ -78,7 +81,9 @@ static double coverage(double d, double nx, double ny) {
  return d<0 ? 1-area : area;
 }
 static double shade(double d, double nx, double ny, bool dark) {
- double nx2=nx*nx, side=nx2*nx2*nx2, in=coverage(d,nx,ny);
+ double nx2=nx*nx, in=coverage(d,nx,ny);
+ double t=std::min(std::max((std::abs(nx)-0.08)/0.37,0.0),1.0);
+ double side=t*t*(3.0-2.0*t);
  double a=0.0;
  if (side>0.0001) {
    double near=coverage(d-1,nx,ny), far=coverage(d-2,nx,ny);
@@ -115,7 +120,7 @@ int main() {
    float actual=gfFolderEdgeAmplitude(value);
    if(std::fabs(double(actual)-expected)>4.0e-7) return 2;
  }
- // Fixed source landmarks: lateral sides preserved; top/bottom outer black lines strictly zero!
+ // Fixed source landmarks: lateral & 45° corners full strength; top/bottom strictly zero!
  if (std::abs(gfFolderPlatterShadeAlpha(0.5f,1,0,true)-0.70f)>1e-7) return 3;
  if (std::abs(gfFolderPlatterShadeAlpha(1.5f,1,0,true)-0.34f)>1e-7) return 4;
  if (std::abs(gfFolderPlatterShadeAlpha(0.5f,1,0,false)-0.35f)>1e-7) return 5;

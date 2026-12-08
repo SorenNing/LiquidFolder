@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Derive folder lighting without modifying Vendor or the live Theseus engine.
-Apply the 1.3 amplitude gain (white rim highlight at 1.3x); remove top/bottom
-black lines completely while retaining smooth normalX^6 lateral side contour
-via the GlassPlatter edgeShadeLayer analytic AA curve, in physical render pixels.
+Apply the 1.3 amplitude gain to lateral+corner dark contour (smoothstep plateau
+keeping 1.0 weight through 0°..63.3° including the 45°/60° corner junctions,
+fading cleanly to strictly 0.0 on top/bottom straight edges) and reduce visible
+white edge glow linearly by 20% (mix 0.8 over clamped base) via the GlassPlatter
+edgeShadeLayer analytic AA curve, in physical render pixels.
 External shadows belong on an unclipped original native host CALayer, not in
 this mask-bounded Metal output; the Clear shader shadow uniform stays zero.
 """
@@ -11,6 +13,7 @@ import argparse,hashlib,json
 P=Path(__file__).resolve().parents[1]
 VENDOR=P/'Vendor/Theseus/Sources/Theseus/Shaders/TheseusShaders.metal'
 GAIN=1.3
+EDGE_GLOW_MIX=0.8
 PLATTER_SOURCE={
     'commit':'8b1174c1a891f58ee6f42728fcad7d1c4fb101eb',
     'path':'Vendor/GlassPlatter/GlassPlatterView.swift',
@@ -43,10 +46,12 @@ static float gfFolderPlatterCoverage(float distance, float normalX, float normal
 // Source distance/depth/1/2/33/18/35 are PHYSICAL PIXELS, never point-scaled.
 // Return unboosted analytic alpha; the sole gain and clamp are at the call site.
 static float gfFolderPlatterShadeAlpha(float distance, float normalX, float normalY, bool isDark) {
-    // Lateral-only outer contour (normalX^6): zero top/bottom black lines in both
-    // light and dark mode, while preserving smooth left/right glass edge shading.
+    // Lateral + corner-junction contour: hold full 1.0 weight across left/right
+    // edges and through the 45°/60° rounded corner junctions (|normalX| >= 0.45),
+    // then smoothstep cleanly to 0.0 before top/bottom straight edges (|normalX| <= 0.08).
     float nx2 = normalX * normalX;
-    float edgeWeight = nx2 * nx2 * nx2;
+    float t = clamp((abs(normalX) - 0.08f) / 0.37f, 0.0f, 1.0f);
+    float edgeWeight = t * t * (3.0f - 2.0f * t);
     float inside = gfFolderPlatterCoverage(distance, normalX, normalY);
     float shadeAlpha = 0.0f;
     if (edgeWeight > 0.0001f) {
@@ -105,6 +110,11 @@ SHADE_COMPOSITE='''    // Black source-over edgeShadeLayer before the existing e
     float shadeAlpha = gfFolderPlatterShadeAlpha(frameD, n.x, n.y, params.glassHighlight.w < 0.5);
     color *= 1.0 - clamp(gfFolderEdgeAmplitude(shadeAlpha), 0.0, 1.0);
     float s = -frameD;'''
+GLOW_COMPOSITE='''    if (light > 0.0) {
+        float3 baseClamped = clamp(color, 0.0, 1.0);
+        float3 glowed = clamp(color + gfFolderEdgeAmplitude(light) * (glassVibrancy(color, params.glassHighlight) - color), 0.0, 1.0);
+        color = mix(baseClamped, glowed, 0.8);
+    }'''
 # Counts are pinned so an upstream change cannot silently patch a wrong branch.
 PATCHES=(
  ('static half4 glassRimComposite(',HELPER+'static half4 glassRimComposite(',1),
@@ -115,7 +125,7 @@ PATCHES=(
   'glassDropShadow(dropD, params.glassShadow.z, gfFolderEdgeAmplitude(params.glassShadow.y))',2),
  ('    float s = -frameD;',SHADE_COMPOSITE,1),
  ('    color += light * (glassVibrancy(color, params.glassHighlight) - color);',
-  '    color += gfFolderEdgeAmplitude(light) * (glassVibrancy(color, params.glassHighlight) - color);',1),
+  GLOW_COMPOSITE,1),
 )
 def transform(source):
     out=source
@@ -127,7 +137,9 @@ def transform(source):
 def build(output):
     raw=VENDOR.read_bytes(); source=raw.decode(); generated=transform(source)
     output=Path(output);output.write_text(generated)
-    return {'gain':GAIN,'increasePercent':30,'previousGain':1.728,'topBottomBlackLineRemoved':True,'vendorSHA256':hashlib.sha256(raw).hexdigest(),
+    return {'gain':GAIN,'edgeGlowMix':EDGE_GLOW_MIX,'edgeGlowReductionPercent':20,
+            'increasePercent':30,'previousGain':1.728,'topBottomBlackLineRemoved':True,
+            'lateralCornerContinuity':True,'vendorSHA256':hashlib.sha256(raw).hexdigest(),
             'generatedSHA256':hashlib.sha256(generated.encode()).hexdigest(),
             'patchSites':sum(count for _,_,count in PATCHES),
             'effects':['native rim line and glow','GlassPlatter analytic edgeShadeLayer',
