@@ -1,12 +1,13 @@
 --- normalized-baseline/NGTheseusClearRenderer.mm
 +++ backboard/GFTheseusClearRenderer.mm
-@@ -1,4 +1,5 @@
+@@ -1,4 +1,6 @@
  #import "GFTheseusClearRenderer.h"
 +#include "GFExactCache.h"
++#import <TargetConditionals.h>
  #import <os/lock.h>
  #include <math.h>
  #include <string.h>
-@@ -36,6 +37,47 @@
+@@ -36,6 +38,47 @@
      float sigma;
      id<MTLBuffer> buffer;
  };
@@ -54,7 +55,7 @@
  
  static os_unfair_lock gRenderLock = OS_UNFAIR_LOCK_INIT;
  static id<MTLDevice> gDevice = nil;
-@@ -46,14 +88,18 @@
+@@ -46,14 +89,18 @@
  static NSMutableDictionary<NSNumber *, NSArray *> *gPipelinesByFormat = nil;
  static std::vector<PooledTexture> *gTexturePool = nullptr;
  static std::vector<CachedWeights> *gWeightsCache = nullptr;
@@ -74,7 +75,7 @@
  
  static void ResetDeviceCacheLocked(id<MTLDevice> device) {
      if (gDevice == device) return;
-@@ -63,11 +109,19 @@
+@@ -63,11 +110,19 @@
      gQuadBuffer = nil;
      gClear1x1 = nil;
      gPipelinesByFormat = [NSMutableDictionary dictionary];
@@ -94,7 +95,19 @@
  }
  
  static id<MTLLibrary> EnsureLibraryLocked(id<MTLDevice> device, id<MTLLibrary> explicitLibrary) {
-@@ -126,6 +180,15 @@
+@@ -110,7 +165,11 @@
+                                                                                    height:1
+                                                                                 mipmapped:NO];
+     desc.usage = MTLTextureUsageShaderRead;
++#if TARGET_OS_OSX
++    desc.storageMode = device.hasUnifiedMemory ? MTLStorageModeShared : MTLStorageModeManaged;
++#else
+     desc.storageMode = MTLStorageModeShared;
++#endif
+     id<MTLTexture> tex = [device newTextureWithDescriptor:desc];
+     if (tex) {
+         uint32_t zero = 0;
+@@ -126,6 +185,15 @@
                                    MTLPixelFormat destFormat,
                                    PipelineSet *outSet) {
      if (!library || scratchFormat == MTLPixelFormatInvalid || destFormat == MTLPixelFormatInvalid) return false;
@@ -110,7 +123,7 @@
      if (!gPipelinesByFormat) gPipelinesByFormat = [NSMutableDictionary dictionary];
  
      auto getBlur = [&](MTLPixelFormat fmt) -> NSArray * {
-@@ -163,13 +226,11 @@
+@@ -163,13 +231,11 @@
          d.fragmentFunction = frag;
          MTLRenderPipelineColorAttachmentDescriptor *att = d.colorAttachments[0];
          att.pixelFormat = fmt;
@@ -129,7 +142,7 @@
          NSError *err = nil;
          id<MTLRenderPipelineState> ps = [device newRenderPipelineStateWithDescriptor:d error:&err];
          if (!ps) return nil;
-@@ -183,6 +244,9 @@
+@@ -183,6 +249,9 @@
      outSet->blurH = blurPair[0];
      outSet->blurV = blurPair[1];
      outSet->composite = comp;
@@ -139,7 +152,7 @@
      return true;
  }
  
-@@ -254,7 +318,7 @@
+@@ -254,7 +323,7 @@
      }
  }
  
@@ -148,7 +161,7 @@
                             id<MTLRenderPipelineState> pipeline,
                             id<MTLBuffer> quadBuffer,
                             id<MTLTexture> srcTex,
-@@ -266,7 +330,7 @@
+@@ -266,7 +335,7 @@
      pass.colorAttachments[0].loadAction = MTLLoadActionDontCare;
      pass.colorAttachments[0].storeAction = MTLStoreActionStore;
      id<MTLRenderCommandEncoder> enc = [commandBuffer renderCommandEncoderWithDescriptor:pass];
@@ -157,7 +170,7 @@
      GFTheseusBlurParams blurParams;
      // Step in destination texel coordinates so half-res pass 1 bilinearly averages 2x2 source blocks in one pass.
      blurParams.texelSize = simd_make_float2(1.0f / (float)dstTex.width, 1.0f / (float)dstTex.height);
-@@ -279,6 +343,89 @@
+@@ -279,6 +348,89 @@
      [enc setFragmentBuffer:weightsBuffer offset:0 atIndex:1];
      [enc drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4];
      [enc endEncoding];
@@ -247,7 +260,7 @@
  }
  
  } // namespace
-@@ -437,9 +584,28 @@
+@@ -437,9 +589,28 @@
                                    id<MTLTexture> destinationTexture,
                                    const GFFolderGeometryState *geometry,
                                    bool isDark) {
@@ -278,7 +291,7 @@
      if (commandBuffer.status != MTLCommandBufferStatusNotEnqueued &&
          commandBuffer.status != MTLCommandBufferStatusEnqueued) return NO;
  
-@@ -447,20 +613,33 @@
+@@ -447,20 +618,33 @@
      NSUInteger srcH = sourceTexture.height;
      NSUInteger dstW = destinationTexture.width;
      NSUInteger dstH = destinationTexture.height;
@@ -323,7 +336,7 @@
      }
  
      // Run Passes 1-4 (low-frequency Gaussian blurs) at half resolution while keeping
-@@ -471,21 +650,22 @@
+@@ -471,21 +655,22 @@
      float blurScaleY = (float)blurH / (float)srcH;
      float blurPixelsPerPoint = pixelsPerPoint * 0.5f * (blurScaleX + blurScaleY);
  
@@ -350,7 +363,7 @@
  
      {
          ScopedUnfairLock guard(&gRenderLock);
-@@ -496,61 +676,143 @@
+@@ -496,61 +681,143 @@
          clearTex = EnsureClearTextureLocked(device);
          if (!quadBuffer || !clearTex) return NO;
  
@@ -529,7 +542,7 @@
      [enc setViewport:viewport];
  
      [enc setRenderPipelineState:pipes.composite];
-@@ -561,7 +823,7 @@
+@@ -561,7 +828,7 @@
      [enc setFragmentTexture:coarseTex atIndex:3];
      [enc setFragmentTexture:clearTex atIndex:4];
      [enc setFragmentBytes:&params length:sizeof(params) atIndex:0];
@@ -538,7 +551,7 @@
      [enc drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4];
      [enc endEncoding];
      return YES;
-@@ -575,7 +837,13 @@
+@@ -575,7 +842,13 @@
      gQuadBuffer = nil;
      gClear1x1 = nil;
      gPipelinesByFormat = nil;

@@ -1,5 +1,6 @@
 #import "GFTheseusClearRenderer.h"
 #include "GFExactCache.h"
+#import <TargetConditionals.h>
 #import <os/lock.h>
 #include <math.h>
 #include <string.h>
@@ -164,7 +165,11 @@ static id<MTLTexture> EnsureClearTextureLocked(id<MTLDevice> device) {
                                                                                    height:1
                                                                                 mipmapped:NO];
     desc.usage = MTLTextureUsageShaderRead;
+#if TARGET_OS_OSX
+    desc.storageMode = device.hasUnifiedMemory ? MTLStorageModeShared : MTLStorageModeManaged;
+#else
     desc.storageMode = MTLStorageModeShared;
+#endif
     id<MTLTexture> tex = [device newTextureWithDescriptor:desc];
     if (tex) {
         uint32_t zero = 0;
