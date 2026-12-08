@@ -21,7 +21,7 @@ concurrency:
 jobs:
   build:
     if: github.event_name == 'workflow_dispatch'
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     timeout-minutes: 30
     steps:
       - name: Reject reruns and mismatched permission

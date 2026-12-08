@@ -126,7 +126,7 @@ class Contracts(unittest.TestCase):
         self.assertIn('for scheme in rootless roothide; do',workflow)
         self.assertIn('name: liquid-folder-rootless',workflow)
         self.assertIn('name: liquid-folder-roothide',workflow)
-        self.assertIn('runs-on: macos-latest',workflow)
+        self.assertIn('runs-on: macos-15-intel',workflow)
         self.assertIn('test "$GITHUB_RUN_ATTEMPT" = 1',workflow)
         self.assertFalse(any(p.name!='build-manual.yml' for p in (P/'.github/workflows').iterdir()))
     def test_default_does_not_build(self):
