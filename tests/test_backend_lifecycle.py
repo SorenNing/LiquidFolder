@@ -673,7 +673,7 @@ int main() {
     Case cases[] = {
         {"full",192,192,192,192,full,GFTheseusSurfaceLocal,false},
         {"steady_194x194",194,194,194,194,full,GFTheseusSurfaceLocal,false},
-        {"steady_245x247",245,247,245,247,full,GFTheseusSurfaceLocal,true},
+        {"steady_245x247",245,247,245,247,full,GFTheseusSurfaceLocal,false},
         {"steady_library_510x510",510,510,510,510,libraryPod,GFTheseusSurfaceLocal,false},
         {"steady_expanded_992x1088",992,1088,992,1088,expandedReal,GFTheseusSurfaceLocal,false},
         {"padded_dst_16px",192,192,224,192,full,GFTheseusSurfaceLocal,false},
@@ -683,10 +683,11 @@ int main() {
         {"device_small_crop_245x247_to_194x194",245,247,194,194,full,GFTheseusSurfaceLocal,true},
         {"device_small_crop_146x192_to_128x192",146,192,128,192,full,GFTheseusSurfaceLocal,true},
         {"device_expanded_crop_983x1077_to_887x970",983,1077,887,970,expandedReal,GFTheseusSurfaceLocal,true},
-        // 0.1.9 real device closing settle & mixed-axis rounding cases:
-        // 245x245 / 245x247 oversized closing textures for 64x64@3 (192x192) clamp
-        // to top-left (0, 0, 192, 192) so right/bottom rims stay visible until steady state.
-        {"device_close_oversized_245x245",245,245,245,245,full,GFTheseusSurfaceLocal,true},
+        // 0.1.13 real device shrinking close frames (196..288px) & mixed-axis rounding:
+        // render full real shrinking dimensions continuously with no premature 192x192 collapse.
+        {"device_close_shrink_284x284",284,284,284,284,full,GFTheseusSurfaceLocal,false},
+        {"device_close_shrink_270x270",270,270,270,270,full,GFTheseusSurfaceLocal,false},
+        {"device_close_oversized_245x245",245,245,245,245,full,GFTheseusSurfaceLocal,false},
         {"device_close_mixed_245x245_to_244x251",245,245,244,251,full,GFTheseusSurfaceLocal,true},
         {"device_close_mixed_245x247_to_243x250",245,247,243,250,full,GFTheseusSurfaceLocal,true},
         {"device_zoom_mixed_171x172_to_172x171",171,172,172,171,full,GFTheseusSurfaceLocal,true},
@@ -694,9 +695,9 @@ int main() {
         // Open/close zoom & App Library partial scroll frames:
         {"closing_zoom_scale",150,150,150,150,expanded,GFTheseusSurfaceLocal,false},
         {"deep_closing_zoom",93,93,93,93,expanded,GFTheseusSurfaceLocal,false},
-        {"device_open_206x208_small",206,208,206,208,full,GFTheseusSurfaceLocal,true},
-        {"device_close_settle_201x198_small",201,198,201,198,full,GFTheseusSurfaceLocal,true},
-        {"device_close_settle_198x195_small",198,195,198,195,full,GFTheseusSurfaceLocal,true},
+        {"device_open_206x208_small",206,208,206,208,full,GFTheseusSurfaceLocal,false},
+        {"device_close_settle_201x198_small",201,198,201,198,full,GFTheseusSurfaceLocal,false},
+        {"device_close_settle_198x195_small",198,195,198,195,full,GFTheseusSurfaceLocal,false},
         {"device_open_209x211_large",209,211,209,211,expandedReal,GFTheseusSurfaceLocal,false},
         {"device_open_zoom_679x737_small",679,737,679,737,full,GFTheseusSurfaceLocal,false},
         {"device_open_zoom_959x1051_small",959,1051,959,1051,full,GFTheseusSurfaceLocal,false},
@@ -758,18 +759,20 @@ int main() {
         } else CHECK(m.widthPx==0 && m.heightPx==0 && m.pixelsPerPoint==0 && !m.cropSource && !m.topLeftOrigin);
         printf("PASS CPU production surface: %s status=%d crop=%d tl=%d\n",test.name,(int)got,(int)m.cropSource,(int)m.topLeftOrigin);
     }
-    // Explicitly verify closing settle 245x245 -> 244x251 and +4..+23px band (201x198, 198x195)
-    // clamp seamlessly to top-left 192x192 with no gap between 192 and 216!
+    // Explicitly verify 0.1.13 continuous shrinking across the entire 196..288px band:
+    // no premature snap-collapse to 192x192!
     {
         GFTheseusSurfaceMapping m{};
+        CHECK(GFTheseusResolveSurface(284,284,284,284,&full,&m)==GFTheseusSurfaceLocal);
+        CHECK(m.widthPx==284.0f && m.heightPx==284.0f && !m.cropSource && !m.topLeftOrigin);
         CHECK(GFTheseusResolveSurface(245,245,244,251,&full,&m)==GFTheseusSurfaceLocal);
-        CHECK(m.widthPx==192.0f && m.heightPx==192.0f && m.cropSource && m.topLeftOrigin);
+        CHECK(m.widthPx==244.0f && m.heightPx==245.0f && m.cropSource && !m.topLeftOrigin);
         CHECK(GFTheseusResolveSurface(245,247,245,247,&full,&m)==GFTheseusSurfaceLocal);
-        CHECK(m.widthPx==192.0f && m.heightPx==192.0f && m.cropSource && m.topLeftOrigin);
+        CHECK(m.widthPx==245.0f && m.heightPx==247.0f && !m.cropSource && !m.topLeftOrigin);
         CHECK(GFTheseusResolveSurface(201,198,201,198,&full,&m)==GFTheseusSurfaceLocal);
-        CHECK(m.widthPx==192.0f && m.heightPx==192.0f && m.cropSource && m.topLeftOrigin);
+        CHECK(m.widthPx==201.0f && m.heightPx==198.0f && !m.cropSource && !m.topLeftOrigin);
         CHECK(GFTheseusResolveSurface(198,195,198,195,&full,&m)==GFTheseusSurfaceLocal);
-        CHECK(m.widthPx==192.0f && m.heightPx==192.0f && m.cropSource && m.topLeftOrigin);
+        CHECK(m.widthPx==198.0f && m.heightPx==195.0f && !m.cropSource && !m.topLeftOrigin);
         CHECK(GFTheseusResolveSurface(194,194,194,194,&full,&m)==GFTheseusSurfaceLocal);
         CHECK(m.widthPx==194.0f && m.heightPx==194.0f && !m.cropSource && !m.topLeftOrigin);
         CHECK(GFTheseusResolveSurface(171,172,172,171,&full,&m)==GFTheseusSurfaceLocal);
@@ -891,7 +894,7 @@ class BackendLifecycle(unittest.TestCase):
                      "source-usage", "destination-usage", "stop-encoder-unavailable"):
             self.assertIn('"' + name + '"', backend)
         self.assertNotIn('"texture-compatibility"', backend)
-        self.assertIn('@"version": @"0.1.12"', backend)
+        self.assertIn('@"version": @"0.1.13"', backend)
         self.assertIn("recorded[GF_FOLDER_MAX_SLOTS]", backend)
         self.assertIn("count < limit", backend)
         self.assertIn("? 8 : 64", backend)

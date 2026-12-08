@@ -184,31 +184,12 @@ static inline GFTheseusSurfaceStatus GFTheseusResolveSurface(
         if (!isfinite(gw) || !isfinite(gh) || gw < 1.0f || gh < 1.0f ||
             !isfinite(geometry->cornerRadiusPt) || geometry->cornerRadiusPt < 0.0f)
             return GFTheseusSurfaceInvalid;
-
-        float geomScale = 3.0f;
-        if (isfinite(geometry->screenScale) && geometry->screenScale >= 1.0f && geometry->screenScale <= 4.0f) {
-            geomScale = geometry->screenScale;
-        }
-
-        // During desktop folder close settle, QuartzCore retains oversized
-        // ~196..288px pooled animation textures (e.g. 201x198, 206x208, 245x245,
-        // 244x251) for a 64x64@3 (192x192) small folder whose valid content sits
-        // in the top-left (0, 0, 192, 192) while the right/bottom padding can be
-        // zero-filled black. Clamp the entire +4..+96px band to top-left 192x192
-        // so there is no gap between 192 and 216 where black padding leaks in.
-        uint64_t geomPxW = (uint64_t)llroundf(gw * geomScale);
-        uint64_t geomPxH = (uint64_t)llroundf(gh * geomScale);
-        const bool oversizedW = (activeW >= geomPxW && activeW <= geomPxW + 96ULL);
-        const bool oversizedH = (activeH >= geomPxH && activeH <= geomPxH + 96ULL);
-        if (geomPxW >= 32ULL && geomPxH >= 32ULL && geomPxW <= 256ULL && geomPxH <= 256ULL &&
-            oversizedW && oversizedH &&
-            (activeW >= geomPxW + 4ULL || activeH >= geomPxH + 4ULL)) {
-            activeW = geomPxW;
-            activeH = geomPxH;
-            topLeftOrigin = true;
-        }
     }
 
+    // Do NOT clamp 196..288px textures of a 64x64@3 (192x192) small folder down
+    // to 192x192: during the final ~10 frames of folder close, 288->192px is the
+    // real shrinking on-screen backdrop size. Clamping caused a 1-frame snap-shrink
+    // into the top-left corner followed by fixed-size drift to the resting slot.
     const bool cropSource = (srcW > activeW || srcH > activeH);
     float w = (float)activeW;
     float h = (float)activeH;

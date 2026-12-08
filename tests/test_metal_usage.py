@@ -193,7 +193,8 @@ int main(int argc, const char **argv) {
                 CHECK(out[(rc.dh / 2) * rc.dw + rc.dw / 2] != 0);
                 printf("PASS real Metal device-log case: %s\n", rc.name);
             }
-                // 0.1.9 real device closing settle (245x245 -> 244x251) clamps to top-left 192x192,
+                // 0.1.13 real device shrinking close (245x245 -> 244x251) renders full 244x245
+                // anchored at top-left (0, 0) without premature 192x192 snap-collapse,
                 // and mixed-axis 171x172 -> 172x171 renders cleanly without dropping frames:
                 {
                     id<MTLTexture> s = makeTex(245, 245, MTLTextureUsageShaderRead, 0xff2060a0);
@@ -209,10 +210,12 @@ int main(int argc, const char **argv) {
                     CHECK(cmd.status == MTLCommandBufferStatusCompleted && !cmd.error);
                     std::vector<uint32_t> out(244 * 251, 0);
                     [d getBytes:out.data() bytesPerRow:244 * 4 fromRegion:MTLRegionMake2D(0, 0, 244, 251) mipmapLevel:0];
-                    // Active 192x192 top-left region is rendered; pixels outside (0..192, 0..192) remain clear.
+                    // Active 244x245 top-left region is rendered in full (no 192x192 collapse);
+                    // bottom padding rows beyond y=245 remain clear (0).
                     CHECK(out[96 * 244 + 96] != 0);
-                    CHECK(out[220 * 244 + 220] == 0);
-                    puts("PASS real Metal 0.1.10 closing 245x245->244x251 top-left 192x192 clamp");
+                    CHECK(out[220 * 244 + 220] != 0);
+                    CHECK(out[248 * 244 + 122] == 0);
+                    puts("PASS real Metal 0.1.13 closing 245x245->244x251 full 244x245 top-left viewport");
                 }
                 {
                     id<MTLTexture> s = makeTex(171, 172, MTLTextureUsageShaderRead, 0xff2060a0);

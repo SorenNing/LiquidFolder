@@ -80,15 +80,16 @@ class Contracts(unittest.TestCase):
         for f in evidence['backboard']: self.assertEqual(hashlib.sha256((P/f['path']).read_bytes()).hexdigest(),f['actualSHA256'])
     def test_names_authorship_and_no_extra_features(self):
         cfg=json.loads((P/'packaging/config.json').read_text())
-        self.assertEqual(cfg['version'],'0.1.12')
+        self.assertEqual(cfg['version'],'0.1.13')
         self.assertEqual(cfg['displayName'],'Folder 27')
         control=(P/'control').read_text()
         for text in ('Name: Folder 27','Maintainer: Ning','Author: Ning'): self.assertIn(text,control)
         self.assertFalse((P/'prefs').exists()); self.assertFalse((P/'assets').exists())
         self.assertIn('CFSTR("Enabled")',S)
-        # Prevent 0.1.6/0.1.11 regressions: never set inputRadius=0.01 unconditionally,
+        # Prevent 0.1.6/0.1.11/0.1.12 regressions: never set inputRadius=0.01 unconditionally,
         # never blit destination as source, never force ignoresScreenClip=@YES (causes
-        # right/bottom screen-edge black refraction), and never center finalPass viewport.
+        # right/bottom screen-edge black refraction), never center finalPass viewport,
+        # and never clamp 196..288px shrinking close frames down to 192x192.
         self.assertIn('if (probe) [filter setValue:@0.01 forKey:@"inputRadius"];',S)
         self.assertIn('GFSetIfChanged(layer,@"ignoresScreenClip",@NO);',S)
         self.assertNotIn('GFSetIfChanged(layer,@"ignoresScreenClip",@YES);',S)
@@ -97,6 +98,9 @@ class Contracts(unittest.TestCase):
         self.assertIn('MTLViewport viewport = { 0.0, 0.0, (double)vpW, (double)vpH, 0.0, 1.0 };',T)
         self.assertNotIn('(double)(dstW - srcW) * 0.5',T)
         self.assertNotIn('(double)(dstH - srcH) * 0.5',T)
+        self.assertNotIn('oversizedW',(P/'backboard/GFTheseusClearRenderer.h').read_text())
+        self.assertIn('shortSidePt > geomShortPt)',T)
+        self.assertNotIn('shortSidePt > geomShortPt * 1.35f',T)
         # Ensure verified 17.2 CABackdropLayer protections, pure small-folder backdrop, 1.3x shadow & cmd-buffer scratch reuse stay wired.
         for key in ('ignoresScreenClip','marginWidth','allowsInPlaceFiltering','_updateCurrentBackgroundStyle',
                     '_updateRasterization','_updateCurrentEffect','GFSmallBackdropView','setBackgroundView:',

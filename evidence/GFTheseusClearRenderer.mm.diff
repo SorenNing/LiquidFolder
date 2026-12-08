@@ -268,10 +268,10 @@
 +    if (geometry && geometry->valid) {
          radiusPt = geometry->cornerRadiusPt;
          continuousCapsule = geometry->continuousCapsule;
-+        // When a small folder zooms up via layer transform during open (e.g. 64pt -> 959x1051px),
-+        // scale its corner radius smoothly toward the 38pt expanded folder radius.
++        // When a small folder zooms via layer transform during open/close (e.g. 64pt <-> 959x1051px),
++        // scale its corner radius continuously toward the 38pt expanded folder radius with no jump.
 +        float geomShortPt = fminf(geometry->widthPt, geometry->heightPt);
-+        if (geomShortPt >= 1.0f && shortSidePt > geomShortPt * 1.35f) {
++        if (geomShortPt >= 1.0f && shortSidePt > geomShortPt) {
 +            float zoomFactor = shortSidePt / geomShortPt;
 +            radiusPt = fminf(geometry->cornerRadiusPt * zoomFactor, fminf(38.0f, shortSidePt * 0.5f));
 +        }
@@ -467,18 +467,23 @@
  
      MTLRenderPassDescriptor *finalPass = [MTLRenderPassDescriptor renderPassDescriptor];
      finalPass.colorAttachments[0].texture = destinationTexture;
-@@ -548,8 +788,8 @@
+@@ -548,9 +788,12 @@
      id<MTLRenderCommandEncoder> enc = [commandBuffer renderCommandEncoderWithDescriptor:finalPass];
      if (!enc) return NO;
  
 -    double originX = dstW > srcW ? (double)(dstW - srcW) * 0.5 : 0.0;
 -    double originY = dstH > srcH ? (double)(dstH - srcH) * 0.5 : 0.0;
-+    double originX = (!mapping.topLeftOrigin && !mapping.cropSource && dstW > srcW) ? (double)(dstW - srcW) * 0.5 : 0.0;
-+    double originY = (!mapping.topLeftOrigin && !mapping.cropSource && dstH > srcH) ? (double)(dstH - srcH) * 0.5 : 0.0;
-     MTLViewport viewport = { originX, originY, (double)vpW, (double)vpH, 0.0, 1.0 };
+-    MTLViewport viewport = { originX, originY, (double)vpW, (double)vpH, 0.0, 1.0 };
++    // QuartzCore always composites destinationTexture from top-left (0, 0, vpW, vpH)
++    // even when dstW > srcW or dstH > srcH (pooled/padded destination). Centering
++    // the viewport at (dst - src)/2 shifted the glass down-right by (+7..+13px),
++    // leaving a transparent top-left gap and clipping right/bottom rims for 1-2 frames
++    // at folder close settle. Always anchor finalPass at (0, 0).
++    MTLViewport viewport = { 0.0, 0.0, (double)vpW, (double)vpH, 0.0, 1.0 };
      [enc setViewport:viewport];
  
-@@ -561,7 +801,7 @@
+     [enc setRenderPipelineState:pipes.composite];
+@@ -561,7 +804,7 @@
      [enc setFragmentTexture:coarseTex atIndex:3];
      [enc setFragmentTexture:clearTex atIndex:4];
      [enc setFragmentBytes:&params length:sizeof(params) atIndex:0];
@@ -487,7 +492,7 @@
      [enc drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4];
      [enc endEncoding];
      return YES;
-@@ -575,7 +815,13 @@
+@@ -575,7 +818,13 @@
      gQuadBuffer = nil;
      gClear1x1 = nil;
      gPipelinesByFormat = nil;

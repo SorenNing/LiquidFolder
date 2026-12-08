@@ -610,10 +610,10 @@ BOOL GFTheseusRenderToDestination(id<MTLDevice> device,
     if (geometry && geometry->valid) {
         radiusPt = geometry->cornerRadiusPt;
         continuousCapsule = geometry->continuousCapsule;
-        // When a small folder zooms up via layer transform during open (e.g. 64pt -> 959x1051px),
-        // scale its corner radius smoothly toward the 38pt expanded folder radius.
+        // When a small folder zooms via layer transform during open/close (e.g. 64pt <-> 959x1051px),
+        // scale its corner radius continuously toward the 38pt expanded folder radius with no jump.
         float geomShortPt = fminf(geometry->widthPt, geometry->heightPt);
-        if (geomShortPt >= 1.0f && shortSidePt > geomShortPt * 1.35f) {
+        if (geomShortPt >= 1.0f && shortSidePt > geomShortPt) {
             float zoomFactor = shortSidePt / geomShortPt;
             radiusPt = fminf(geometry->cornerRadiusPt * zoomFactor, fminf(38.0f, shortSidePt * 0.5f));
         }

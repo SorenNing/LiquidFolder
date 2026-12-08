@@ -1,8 +1,14 @@
 # Folder 27（LiquidFolder）
 
 独立文件夹背景材质插件。唯一渲染基线：**GlassSwitchDock 0.1.25 / e51729f 优化版**。
-包 ID：`com.ning.glassfolder`；版本 `0.1.12`；Author / Maintainer：`Ning`。
+包 ID：`com.ning.glassfolder`；版本 `0.1.13`；Author / Maintainer：`Ning`。
 源码仓库：`SorenNing/LiquidFolder`。原 Dock 仓库不修改。
+
+## 0.1.13 根治收起中途 1 帧跳缩至左上角并漂移归位（基于 0.1.12 实机录屏 `video_01A238AC.mp4` 4 次收起逐帧剖析）
+- **移除 `GFTheseusClearRenderer.h` 误把真实缩小帧裁成 `192×192` 的 `+4..+96px` 夹持**：
+  - 0.1.12 录屏 4 次收起（`c1` 娱乐、`c3` 社交网络、`c6` 效率、`c10` 娱乐）100% 复现：文件夹从展开态缩小跨过 `288px`（`192+96`）瞬间被强制裁成左上角 `192×192`，右侧与底部被清透，随后 8–10 帧保持固定小框向右下漂移归位。
+  - 实测像素证实 `288px → 192px` 是收起末段真实的屏幕缩放尺寸，而非静态过分配黑边填充（0.1.12 已通过 `ignoresScreenClip = @NO` 与左上角 `(0, 0)` 视口消除原黑边与右下跳位）。移除该夹持后，收起从大到小全程按真实纹理尺寸连续平滑缩放至 `192×192`。
+- **消除 `1.35×` 缩放处圆角阶跃（`GFTheseusClearRenderer.mm`）**：将 `shortSidePt > geomShortPt * 1.35f` 改为 `shortSidePt > geomShortPt`，使小文件夹缩放期间圆角从 `38pt` 连续平滑过渡至 `14.375pt`，消除 `259px` 处 `~5.1pt` 的圆角跳变。
 
 ## 0.1.12 彻底根治收起末段黑边/跳变闪帧与右底出屏变黑（基于 0.1.11 两段 120fps 实机录屏像素剖析）
 - **根治文件夹滑出屏幕右侧与底部变黑（桌面与 App 资源库通用，`src/GFFolder.mm`）**：
