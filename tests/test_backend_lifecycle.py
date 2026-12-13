@@ -192,7 +192,7 @@ extern "C" BOOL GFTheseusRenderToDestinationWithRects(
     id<MTLDevice> device, id<MTLLibrary> library, id<MTLCommandBuffer> command,
     id<MTLTexture> source, id<MTLTexture> destination,
     const GFSurfaceRect *sourceRect, const GFSurfaceRect *destinationRect,
-    const GFFolderGeometryState *geometry, bool isDark) {
+    const GFFolderGeometryState *geometry, bool isDark, bool, int32_t, int32_t) {
     CHECK(device && !library && command && source && destination);
     CHECK(geometry && geometry->valid);
     GFSurfaceRect sr = sourceRect ? *sourceRect : GFSurfaceRect{0, 0, source.width, source.height};
@@ -890,6 +890,23 @@ int main() {
     }
     CHECK(!rt.lookup(0) && !rt.lookup(999999U));
     // ExactCache: -0.0f vs +0.0f distinction, bit-exact uniform equality, LRU eviction.
+    {
+        GFFolderGeometryState pod{};
+        pod.valid = true; pod.widthPt = pod.heightPt = 170; pod.screenScale = 3;
+        GFTheseusSurfaceMapping m{};
+        CHECK(GFTheseusResolveSurfaceRects(387, 466, nullptr, 387, 466, nullptr, &pod, &m, true, 650, 900)==GFTheseusSurfaceLocal);
+        CHECK(m.widthPx==387 && m.heightPx==466 && m.fullWidthPx==510 && m.fullHeightPx==510);
+        CHECK(m.clipOffsetX==0 && m.clipOffsetY==0);
+        CHECK(GFTheseusResolveSurfaceRects(387, 466, nullptr, 387, 466, nullptr, &pod, &m, true, 0, 0)==GFTheseusSurfaceLocal);
+        CHECK(m.clipOffsetX==123 && m.clipOffsetY==44);
+        CHECK(GFTheseusResolveSurface(387, 466, 387, 466, &pod, &m)==GFTheseusSurfaceLocal);
+        CHECK(m.fullWidthPx==387 && m.fullHeightPx==466);
+        pod.widthPt = pod.heightPt = 64;
+        CHECK(GFTheseusResolveSurfaceRects(148, 192, nullptr, 148, 192, nullptr, &pod, &m, true, 1000, 400)==GFTheseusSurfaceLocal);
+        CHECK(m.fullWidthPx==192 && m.fullHeightPx==192 && m.clipOffsetX==0);
+        CHECK(GFTheseusResolveSurfaceRects(171, 172, nullptr, 171, 172, nullptr, &pod, &m, true, 1000, 400)==GFTheseusSurfaceLocal);
+        CHECK(m.fullWidthPx==171 && m.fullHeightPx==172);
+    }
     GFExactCache<GFRenderUniformKey, GFTheseusGlassParams, 4> ucache;
     unsigned builds = 0;
     auto build = [&](const GFRenderUniformKey &k) {
@@ -977,7 +994,7 @@ class BackendLifecycle(unittest.TestCase):
                      "source-usage", "destination-usage", "stop-encoder-unavailable"):
             self.assertIn('"' + name + '"', backend)
         self.assertNotIn('"texture-compatibility"', backend)
-        self.assertIn('@"version": @"0.1.16"', backend)
+        self.assertIn('@"version": @"0.1.17"', backend)
         self.assertIn("ResolveSurfaceBoundsPair", backend)
         self.assertNotIn("MTLLoadActionClear", renderer)
         self.assertIn("recorded[GF_FOLDER_MAX_SLOTS]", backend)

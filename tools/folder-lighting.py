@@ -60,6 +60,12 @@ OPAQUE_OUTSIDE_AFTER = '''            float3 outsideBackdrop = float3(sourceText
 # Original Theseus side-band dark rim (GLASS_BAND_EXTENT_PT / GLASS_BAND_REMAP)
 # is intentionally left untouched from Vendor.
 PATCHES = (
+    ('    float2 pixelPos = in.texCoord * params.viewSize;',
+     '    bool gfClipped = params.lens26.x <= 0.5 && params.lens26Blue1.z > 0.5;\n'
+     '    float2 gfVisibleSize = gfClipped ? params.lens26Blue1.zw : params.viewSize;\n'
+     '    float2 pixelPos = (gfClipped ? params.lens26Blue1.xy : float2(0.0)) + in.texCoord * gfVisibleSize;', 1),
+    ('            float2 toUV = params.stretchScale / max(params.viewSize, float2(1.0));',
+     '            float2 toUV = params.stretchScale / max(gfVisibleSize, float2(1.0));', 1),
     ('static half4 glassRimComposite(', HELPER + 'static half4 glassRimComposite(', 1),
     ('params.glassShadow.x * clamp(ring, 0.0, 1.0)',
      'gfFolderEdgeAmplitude(params.glassShadow.x) * clamp(ring, 0.0, 1.0)', 1),

@@ -74,7 +74,7 @@ struct ActiveCmdCrop {
     id<MTLTexture> texture;
 };
 
-static GFExactCache<GFRenderUniformKey, RenderUniformSet, 16> gUniformCache;
+static thread_local GFExactCache<GFRenderUniformKey, RenderUniformSet, 16> gUniformCache;
 static PipelineSet gLastPipelines{};
 static id<MTLLibrary> gPipelineLibrary = nil;
 static MTLPixelFormat gLastScratchFormat = MTLPixelFormatInvalid;
@@ -110,7 +110,6 @@ static void ResetDeviceCacheLocked(id<MTLDevice> device) {
     gQuadBuffer = nil;
     gClear1x1 = nil;
     gPipelinesByFormat = [NSMutableDictionary dictionary];
-    gUniformCache.clear();
     gLastPipelines = {};
     gPipelineLibrary = nil;
     gLastScratchFormat = gLastDestFormat = MTLPixelFormatInvalid;
@@ -602,7 +601,8 @@ BOOL GFTheseusRenderToDestinationWithRects(id<MTLDevice> device,
                                            const GFSurfaceRect *sourceRect,
                                            const GFSurfaceRect *destinationRect,
                                            const GFFolderGeometryState *geometry,
-                                           bool isDark) {
+                                           bool isDark, bool hasWorldOrigin,
+                                           int32_t dstWorldX, int32_t dstWorldY) {
     if (!device || !commandBuffer || !sourceTexture || !destinationTexture) return NO;
     // Unknown (0) is Metal's unrestricted/default usage, not an empty allowlist.
     if (sourceTexture.usage != MTLTextureUsageUnknown &&
@@ -620,11 +620,11 @@ BOOL GFTheseusRenderToDestinationWithRects(id<MTLDevice> device,
     NSUInteger dstH = destinationTexture.height;
     GFTheseusSurfaceMapping mapping{};
     if (GFTheseusResolveSurfaceRects(srcW, srcH, sourceRect, dstW, dstH, destinationRect,
-                                     geometry, &mapping) != GFTheseusSurfaceLocal) return NO;
+                                     geometry, &mapping, hasWorldOrigin, dstWorldX, dstWorldY) != GFTheseusSurfaceLocal) return NO;
 
     float vpW = mapping.widthPx, vpH = mapping.heightPx;
     float pixelsPerPoint = mapping.pixelsPerPoint;
-    float shortSidePt = fminf(vpW, vpH) / pixelsPerPoint;
+    float shortSidePt = fminf(mapping.fullWidthPx, mapping.fullHeightPx) / pixelsPerPoint;
     float radiusPt = shortSidePt * 0.35f;
     bool continuousCapsule = false;
     if (geometry && geometry->valid) {
@@ -658,7 +658,13 @@ BOOL GFTheseusRenderToDestinationWithRects(id<MTLDevice> device,
     MTLPixelFormat destFormat = destinationTexture.pixelFormat;
     MTLPixelFormat scratchFormat = destFormat;
 
-    RenderUniformSet uniforms{};
+    const GFRenderUniformKey uKey{mapping.fullWidthPx, mapping.fullHeightPx, radiusPt,
+                                  pixelsPerPoint, blurPixelsPerPoint, isDark, continuousCapsule};
+    RenderUniformSet uniforms = gUniformCache.get(uKey, BuildRenderUniformSet);
+    // Per-frame clip coordinates are not part of the immutable optical cache.
+    if (mapping.fullWidthPx != vpW || mapping.fullHeightPx != vpH) {
+        uniforms.glass.lens26Blue1 = simd_make_float4(mapping.clipOffsetX, mapping.clipOffsetY, vpW, vpH);
+    }
     PipelineSet pipes{};
     id<MTLBuffer> quadBuffer = nil;
     id<MTLTexture> clearTex = nil;
@@ -736,9 +742,6 @@ BOOL GFTheseusRenderToDestinationWithRects(id<MTLDevice> device,
                 checkedOutCrop = true;
             }
         }
-        const GFRenderUniformKey uKey{vpW, vpH, radiusPt, pixelsPerPoint, blurPixelsPerPoint,
-                                      isDark, continuousCapsule};
-        uniforms = gUniformCache.get(uKey, BuildRenderUniformSet);
         detailWeights = WeightsBufferLocked(device, uniforms.detailRadius, uniforms.detailSigma);
         coarseWeights = WeightsBufferLocked(device, uniforms.coarseRadius, uniforms.coarseSigma);
         if (checkedOutTriple) {
@@ -842,7 +845,6 @@ void GFTheseusRendererShutdown(void) {
     gQuadBuffer = nil;
     gClear1x1 = nil;
     gPipelinesByFormat = nil;
-    gUniformCache.clear();
     gLastPipelines = {};
     gPipelineLibrary = nil;
     gLastScratchFormat = gLastDestFormat = MTLPixelFormatInvalid;

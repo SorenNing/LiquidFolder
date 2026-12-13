@@ -1,8 +1,12 @@
 # Folder 27（LiquidFolder）
 
 独立文件夹背景材质插件。唯一渲染基线：**GlassSwitchDock 0.1.25 / e51729f 优化版**。
-包 ID：`com.ning.glassfolder`；版本 `0.1.16`；Author / Maintainer：`Ning`。
+包 ID：`com.ning.glassfolder`；版本 `0.1.17`；Author / Maintainer：`Ning`。
 源码仓库：`SorenNing/LiquidFolder`。原 Dock 仓库不修改。
+
+## 0.1.17 回迁屏边裁切与渲染热路径优化
+- 从合并版回迁原始轮廓与可见视口分离；仅校准成功的帧启用坐标修正。保留原版暗带、模糊与取色。
+- 光学参数缓存移出渲染锁，重复失败先去重再采集诊断。不接入设置、模块开关或滑块。
 
 ## 0.1.16 恢复 Theseus Clear 原版左右与圆角暗边
 - **移除 GlassPlatter 自定义暗边替换（`tools/folder-lighting.py`）**：删除此前注入的 `gfFolderPlatterShadeAlpha` / `gfFolderPlatterCoverage` 及替换原版侧边暗带的补丁，完整保留 `Vendor/Theseus/Sources/Theseus/Shaders/TheseusShaders.metal` 原生 `GLASS_BAND_EXTENT_PT` / `GLASS_BAND_REMAP` 左右与圆角暗边实现。

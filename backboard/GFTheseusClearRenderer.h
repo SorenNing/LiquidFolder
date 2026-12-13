@@ -158,13 +158,15 @@ typedef struct GFTheseusSurfaceMapping {
     uint64_t cropX, cropY, cropW, cropH;
     uint64_t dstX, dstY;
     bool coversFullDestination;
+    float fullWidthPx, fullHeightPx, clipOffsetX, clipOffsetY;
 } GFTheseusSurfaceMapping;
 
 static inline GFTheseusSurfaceStatus GFTheseusResolveSurfaceRects(
     uint64_t srcTexW, uint64_t srcTexH, const GFSurfaceRect * GF_NULLABLE srcRectIn,
     uint64_t dstTexW, uint64_t dstTexH, const GFSurfaceRect * GF_NULLABLE dstRectIn,
-    const GFFolderGeometryState * GF_NULLABLE geometry, GFTheseusSurfaceMapping * GF_NULLABLE out) {
-    if (out) *out = (GFTheseusSurfaceMapping){0, 0, 0, false, 0, 0, 0, 0, 0, 0, false};
+    const GFFolderGeometryState * GF_NULLABLE geometry, GFTheseusSurfaceMapping * GF_NULLABLE out,
+    bool hasWorldOrigin = false, int32_t dstWorldX = 0, int32_t dstWorldY = 0) {
+    if (out) *out = {};
     if (!srcTexW || !srcTexH || !dstTexW || !dstTexH ||
         srcTexW > 8192ULL || srcTexH > 8192ULL ||
         dstTexW > 8192ULL || dstTexH > 8192ULL) return GFTheseusSurfaceInvalid;
@@ -206,6 +208,7 @@ static inline GFTheseusSurfaceStatus GFTheseusResolveSurfaceRects(
     float w = (float)dW;
     float h = (float)dH;
     float scale = 3.0f;
+    float fullW = w, fullH = h, offsetX = 0.0f, offsetY = 0.0f;
 
     if (geometry && geometry->valid) {
         float gw = geometry->widthPt, gh = geometry->heightPt;
@@ -251,6 +254,20 @@ static inline GFTheseusSurfaceStatus GFTheseusResolveSurfaceRects(
         // Track downscale during closing zoom; clamp upscale at native screenScale so
         // 64pt -> 959x1051 opening zoom and edge-scrolled pods keep crisp @3x rims.
         scale = fminf(maxAxisScale, geomScale);
+        // Only use world-space placement when QuartzCore bounds were calibrated.
+        // A near-full axis anchors scale; square App Library pods can clip on both.
+        if (hasWorldOrigin) {
+            const bool fullAxis = maxAxisScale >= 0.96f * geomScale && maxAxisScale <= 1.04f * geomScale;
+            const bool pod = gw >= 140.0f && gw <= 220.0f && fabsf(gw - gh) <= 4.0f;
+            const bool podClip = pod && sx <= 1.01f * geomScale && sy <= 1.01f * geomScale;
+            if ((fullAxis && minAxisScale < maxAxisScale * 0.96f) || podClip) {
+                if (w + 2.0f < gw * geomScale) fullW = gw * geomScale;
+                if (h + 2.0f < gh * geomScale) fullH = gh * geomScale;
+                offsetX = dstWorldX <= 4 ? fullW - w : 0.0f;
+                offsetY = dstWorldY <= 4 ? fullH - h : 0.0f;
+                if (fullW != w || fullH != h) scale = geomScale;
+            }
+        }
     } else {
         if (!exactMatch && (sW < 2ULL || sH < 2ULL || dW < 2ULL || dH < 2ULL))
             return GFTheseusSurfaceNeedsRegion;
@@ -261,7 +278,7 @@ static inline GFTheseusSurfaceStatus GFTheseusResolveSurfaceRects(
     if (out) {
         *out = (GFTheseusSurfaceMapping){
             w, h, scale, cropSource, cropX, cropY, cropW, cropH,
-            dstRect.x, dstRect.y, coversFullDestination
+            dstRect.x, dstRect.y, coversFullDestination, fullW, fullH, offsetX, offsetY
         };
     }
     return GFTheseusSurfaceLocal;
@@ -301,7 +318,8 @@ BOOL GFTheseusRenderToDestinationWithRects(id<MTLDevice> device,
                                            const GFSurfaceRect * _Nullable sourceRect,
                                            const GFSurfaceRect * _Nullable destinationRect,
                                            const GFFolderGeometryState * _Nullable geometry,
-                                           bool isDark);
+                                           bool isDark, bool hasWorldOrigin = false,
+                                           int32_t dstWorldX = 0, int32_t dstWorldY = 0);
 
 BOOL GFTheseusRenderToDestination(id<MTLDevice> device,
                                   id<MTLLibrary> _Nullable explicitLibrary,

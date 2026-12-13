@@ -283,13 +283,13 @@ static NSDictionary *GFTextureReport(const GFTextureDiagnostic &t) {
 }
 static std::atomic<unsigned> gDiagnosticSuccesses{0};
 
-static void GFRenderDiagnostic(GFRenderFailure reason, uint32_t slot, GFRenderSnapshot snapshot) {
+static bool GFReserveRenderDiagnostic(GFRenderFailure reason, uint32_t slot) {
     // At most one event per (reason, slot), with a process-wide hard bound.
     // Success cannot exhaust the independent failure budget. No per-frame I/O.
     static os_unfair_lock lock = OS_UNFAIR_LOCK_INIT;
     static uint32_t recorded[GF_FOLDER_MAX_SLOTS] = {};
     static unsigned failures = 0, successes = 0;
-    if (reason >= GFRenderFailureCount || slot >= GF_FOLDER_MAX_SLOTS) return;
+    if (reason >= GFRenderFailureCount || slot >= GF_FOLDER_MAX_SLOTS) return false;
     os_unfair_lock_lock(&lock);
     uint32_t bit = 1U << reason;
     unsigned &count = reason == GFEncodedSuccess ? successes : failures;
@@ -301,7 +301,10 @@ static void GFRenderDiagnostic(GFRenderFailure reason, uint32_t slot, GFRenderSn
         if (reason == GFEncodedSuccess) gDiagnosticSuccesses.store(successes, std::memory_order_relaxed);
     }
     os_unfair_lock_unlock(&lock);
-    if (!first) return;
+    return first;
+}
+
+static void GFRenderDiagnostic(GFRenderFailure reason, uint32_t slot, GFRenderSnapshot snapshot) {
     double timestamp = [NSDate date].timeIntervalSince1970;
     static dispatch_queue_t queue;
     static dispatch_once_t once;
@@ -332,7 +335,7 @@ static void GFRenderDiagnostic(GFRenderFailure reason, uint32_t slot, GFRenderSn
             @"commandPresent": @(snapshot.commandPresent), @"commandHasDevice": @(snapshot.commandHasDevice),
             @"commandStatus": @(snapshot.commandStatus), @"sourceChangedByStock": @(snapshot.sourceChangedByStock),
             @"commandChangedByStock": @(snapshot.commandChangedByStock), @"commandChangedByStop": @(snapshot.commandChangedByStop)}];
-        NSDictionary *report = @{@"version": @"0.1.16", @"policy": @"skip-frame-retain-replacement",
+        NSDictionary *report = @{@"version": @"0.1.17", @"policy": @"skip-frame-retain-replacement",
                                   @"events": events};
         NSData *data = [NSJSONSerialization dataWithJSONObject:report options:0 error:nil];
         [data writeToFile:@GF_FOLDER_RENDER_DIAGNOSTIC_PATH options:NSDataWritingAtomic error:nil];
@@ -405,7 +408,10 @@ static void ExecuteRender(const RenderCall &a) {
         GFDescribeCommand(s, command);
         return s;
     };
-    auto fail = [&](GFRenderFailure reason) { GFRenderDiagnostic(reason, route.slot, buildSnapshot()); };
+    auto fail = [&](GFRenderFailure reason) {
+        if (GFReserveRenderDiagnostic(reason, route.slot))
+            GFRenderDiagnostic(reason, route.slot, buildSnapshot());
+    };
     if ((uintptr_t)destSurface < 0x10000u) { fail(GFNilDestinationSurface); return; }
     if (!destination) { fail(GFNilDestination); return; }
     if (!command) { fail(GFNilCommandAfterStock); return; }
@@ -425,7 +431,7 @@ static void ExecuteRender(const RenderCall &a) {
                                             minTexOff, &srcRect, &dstRect,
                                             &srcWorldX, &srcWorldY, &dstWorldX, &dstWorldY);
     GFTheseusSurfaceStatus surfaceStatus = GFTheseusResolveSurfaceRects(
-        srcW, srcH, &srcRect, dstW, dstH, &dstRect, &geometry, nullptr);
+        srcW, srcH, &srcRect, dstW, dstH, &dstRect, &geometry, nullptr, boundsOffset >= 0, dstWorldX, dstWorldY);
     if (surfaceStatus != GFTheseusSurfaceLocal) {
         fail(surfaceStatus == GFTheseusSurfaceInvalid ? GFDimensionMismatch : GFRegionUnavailable);
         return;
@@ -450,7 +456,8 @@ static void ExecuteRender(const RenderCall &a) {
         cmdStatus != MTLCommandBufferStatusEnqueued) { fail(GFCommandStateUnavailable); return; }
 
     if (!GFTheseusRenderToDestinationWithRects(device, nil, command, source, destination,
-                                               &srcRect, &dstRect, &geometry, geometry.isDark)) {
+                                               &srcRect, &dstRect, &geometry, geometry.isDark,
+                                               boundsOffset >= 0, dstWorldX, dstWorldY)) {
         fail(GFEncodeUnavailable); return;
     }
     // This buffer belongs to QuartzCore and may contain other plugins' work.
@@ -465,8 +472,9 @@ static void ExecuteRender(const RenderCall &a) {
             [command addCompletedHandler:^(id<MTLCommandBuffer> completed) {
                 GFRenderSnapshot completedSnapshot = snapshot;
                 completedSnapshot.commandStatus = completed.status;
-                GFRenderDiagnostic(completed.status == MTLCommandBufferStatusError ? GFSharedCommandError : GFEncodedSuccess,
-                                   slot, completedSnapshot);
+                const auto reason = completed.status == MTLCommandBufferStatusError ? GFSharedCommandError : GFEncodedSuccess;
+                if (GFReserveRenderDiagnostic(reason, slot))
+                    GFRenderDiagnostic(reason, slot, completedSnapshot);
             }];
         }
     }

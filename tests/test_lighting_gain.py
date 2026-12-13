@@ -14,7 +14,7 @@ class LightingGain(unittest.TestCase):
     def test_exact_patch_scope_and_inverse(self):
         original = lighting.VENDOR.read_text()
         generated = lighting.transform(original)
-        self.assertEqual(sum(c for _, _, c in lighting.PATCHES), 7)
+        self.assertEqual(sum(c for _, _, c in lighting.PATCHES), 9)
         self.assertIn((lighting.OPAQUE_FEATHER_BEFORE, lighting.OPAQUE_FEATHER_AFTER, 1), lighting.PATCHES)
         self.assertIn((lighting.OPAQUE_OUTSIDE_BEFORE, lighting.OPAQUE_OUTSIDE_AFTER, 1), lighting.PATCHES)
         self.assertEqual(generated.count('gfFolderEdgeAmplitude('), 5)
