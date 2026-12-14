@@ -259,7 +259,8 @@ int main(void) { @autoreleasepool {
     libraryLayer.filters=@[stock];
     [library _updateVisualStyling];
     CHECK(libraryLayer.backgroundColor!=NULL && libraryLayer.compositingFilter!=nil);
-    CHECK(GFMaterial(library)==nil); CHECK(GFBackdropHost(library)==library);
+    CHECK(GFMaterial(library)==nil);
+    CHECK(GFBackdropHost(library,GFLifecycle(library))==library);
     GFRefresh(library);
     GFFolderBinding *libraryBinding=objc_getAssociatedObject(library,&GFBindingKey);
     CHECK(libraryBinding.active && libraryBinding.material==library);
