@@ -929,6 +929,29 @@ int main() {
         GFTheseusBuildClearParams(ki.width, ki.height, ki.radius, ki.scale, ki.isDark, ki.continuousCapsule, true, &direct);
         CHECK(memcmp(&cached, &direct, sizeof(direct)) == 0);
     }
+    {
+        struct CountingKey {
+            int id;
+            unsigned *compares;
+            bool operator==(const CountingKey &other) const {
+                ++*compares;
+                return id == other.id;
+            }
+        };
+        unsigned compares = 0, calls = 0;
+        GFExactCache<CountingKey, int, 2> hot;
+        auto load = [&](const CountingKey &key) { ++calls; return key.id * 10; };
+        CHECK(hot.get({1, &compares}, load) == 10);
+        CHECK(hot.get({2, &compares}, load) == 20);
+        CHECK(hot.get({1, &compares}, load) == 10 && calls == 2);
+        compares = 0;
+        CHECK(hot.get({1, &compares}, load) == 10 && compares == 1 && calls == 2);
+        CHECK(hot.get({3, &compares}, load) == 30 && calls == 3);
+        CHECK(hot.get({1, &compares}, load) == 10 && calls == 3);
+        CHECK(hot.get({2, &compares}, load) == 20 && calls == 4);
+        hot.clear();
+        CHECK(hot.get({2, &compares}, load) == 20 && calls == 5);
+    }
     puts("PASS CPU extracted production mapping/uniforms: positive/negative numeric cases");
     return 0;
 }
@@ -994,7 +1017,7 @@ class BackendLifecycle(unittest.TestCase):
                      "source-usage", "destination-usage", "stop-encoder-unavailable"):
             self.assertIn('"' + name + '"', backend)
         self.assertNotIn('"texture-compatibility"', backend)
-        self.assertIn('@"version": @"0.1.17"', backend)
+        self.assertIn('@"version": @"0.1.18"', backend)
         self.assertIn("ResolveSurfaceBoundsPair", backend)
         self.assertNotIn("MTLLoadActionClear", renderer)
         self.assertIn("recorded[GF_FOLDER_MAX_SLOTS]", backend)

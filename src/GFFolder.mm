@@ -52,7 +52,7 @@ static void GFInstallLibraryStylingHook(void);
 static BOOL GFNativeUpdating(UIView *owner);
 static void GFApplyVisualStylingSuppression(GFFolderBinding *binding,CALayer *layer);
 static void GFRestoreVisualStyling(GFFolderBinding *binding,CALayer *layer);
-static void GFRefreshBody(UIView *view);
+static void GFRefreshBody(UIView *view,GFFolderLifecycle *lifecycle);
 
 static Class GFMaterialClass(void) {
     static Class cls; static dispatch_once_t once;
@@ -565,6 +565,7 @@ static void GFInstallLayerHook(void) {
 @property(nonatomic) BOOL pending;
 @property(nonatomic) BOOL scheduled;
 @property(nonatomic) BOOL refreshing;
+@property(nonatomic) BOOL tracked;
 @property(nonatomic) uint32_t diagnosticReasons;
 @property(nonatomic) NSUInteger nativeDepth;
 @property(nonatomic,strong) GFFolderBinding *previousBinding;
@@ -590,6 +591,7 @@ static BOOL GFNativeUpdating(UIView *owner) {
     return owner && ((GFFolderLifecycle *)objc_getAssociatedObject(owner,&GFLifecycleKey)).nativeDepth>0;
 }
 static void GFCancelRetry(GFFolderLifecycle *state) {
+    if (!state.pending && !state.scheduled) return;
     ++state.generation; state.pending = NO; state.scheduled = NO;
     state.attempts = 0; state.deadline = 0;
 }
@@ -622,9 +624,8 @@ static void GFQueuePreviousRetirement(GFFolderLifecycle *state,GFFolderBinding *
         }
     });
 }
-static void GFDefer(UIView *view,GFFolderBinding *binding) {
-    GFFolderLifecycle *state = GFLifecycle(view);
-    (void)binding; // transient absence never relinquishes an existing native-layer replacement.
+static void GFDefer(UIView *view,GFFolderLifecycle *state) {
+    // Transient absence never relinquishes an existing native-layer replacement.
     if (!view.window) return;
     if (!state.pending) {
         state.pending = YES; state.attempts = 0;
@@ -859,9 +860,9 @@ static void GFRestoreSmallFolderBackdrop(UIView *view, GFFolderLifecycle *lifecy
 // with a pure CABackdropLayer view (free of MTMaterialView group merging).
 // Expanded folders keep strict direct-MTMaterialView selection. App Library
 // owns a dedicated background view upgraded via +layerClass.
-static UIView *GFBackdropHost(UIView *view) {
+static UIView *GFBackdropHost(UIView *view,GFFolderLifecycle *state) {
     if (GFIsLibraryView(view)) return view;
-    if (GFIsSmallFolderView(view)) return GFEnsureSmallFolderBackdrop(view, GFLifecycle(view));
+    if (GFIsSmallFolderView(view)) return GFEnsureSmallFolderBackdrop(view, state);
     return GFMaterial(view);
 }
 // The native host casts the external shadow. A backdrop filter is clipped by
@@ -895,8 +896,7 @@ static CALayer *GFShadowHostLayer(UIView *view,UIView *material,CGRect *outRect)
     if (outRect) *outRect = rect;
     return host;
 }
-static void GFUpdateNativeShadow(UIView *view,UIView *material,CGFloat radius) {
-    GFFolderLifecycle *state=GFLifecycle(view);
+static void GFUpdateNativeShadow(UIView *view,UIView *material,CGFloat radius,GFFolderLifecycle *state) {
     CGRect rect = CGRectZero;
     CALayer *host = GFShadowHostLayer(view,material,&rect);
     if (!host || CGRectIsEmpty(rect) || !isfinite(rect.origin.x) || !isfinite(rect.origin.y)) return;
@@ -941,13 +941,13 @@ static void GFUpdateNativeShadow(UIView *view,UIView *material,CGFloat radius) {
     }
     [CATransaction commit];
 }
-static void GFFrontendDiagnostic(UIView *view,UIView *host,NSString *reason,unsigned code) {
-    GFFolderLifecycle *state=GFLifecycle(view);
+static void GFFrontendDiagnostic(UIView *view,UIView *host,GFFolderLifecycle *state,NSString *reason,unsigned code) {
+    if (code>=32 || (state.diagnosticReasons&(1u<<code))) return;
     static unsigned desktopCount=0, libraryCount=0;
     BOOL isLibrary = GFIsLibraryView(view);
     unsigned &bucket = isLibrary ? libraryCount : desktopCount;
     unsigned limit = isLibrary ? 12 : 20;
-    if (code>=32 || (state.diagnosticReasons&(1u<<code)) || bucket>=limit) return;
+    if (bucket>=limit) return;
     state.diagnosticReasons|=1u<<code; ++bucket;
     NSMutableArray *children=[NSMutableArray array],*layers=[NSMutableArray array];
     for (UIView *child in view.subviews) {
@@ -972,7 +972,7 @@ static void GFFrontendDiagnostic(UIView *view,UIView *host,NSString *reason,unsi
     dispatch_async(queue,^{
         static NSMutableArray *events; if (!events) events=[NSMutableArray array];
         [events addObject:event];
-        NSData *data=[NSJSONSerialization dataWithJSONObject:@{@"version":@"0.1.17",@"events":events} options:0 error:nil];
+        NSData *data=[NSJSONSerialization dataWithJSONObject:@{@"version":@"0.1.18",@"events":events} options:0 error:nil];
         [data writeToFile:@"/var/mobile/Library/Accessibility/gf-frontend-state.json" options:NSDataWritingAtomic error:nil];
     });
 }
@@ -1011,13 +1011,15 @@ static void GFRefresh(UIView *view) {
     GFFolderLifecycle *state = GFLifecycle(view);
     if (state.refreshing || state.nativeDepth) return;
     state.refreshing = YES;
-    @try { GFRefreshBody(view); }
+    @try { GFRefreshBody(view,state); }
     @finally { state.refreshing = NO; }
 }
-static void GFRefreshBody(UIView *view) {
-    if (![GFSeen() containsObject:view]) [GFSeen() addObject:view];
+static void GFRefreshBody(UIView *view,GFFolderLifecycle *lifecycle) {
+    if (!lifecycle.tracked) {
+        [GFSeen() addObject:view];
+        lifecycle.tracked = YES;
+    }
     GFFolderBinding *binding=objc_getAssociatedObject(view,&GFBindingKey);
-    GFFolderLifecycle *lifecycle=GFLifecycle(view);
     if (!GFEnabled()) {
         GFCancelRetry(lifecycle);
         GFRestoreNativeShadow(lifecycle);
@@ -1032,17 +1034,17 @@ static void GFRefreshBody(UIView *view) {
     // Readiness is only an admission check. A temporary notify read failure
     // cannot undo a replacement which was already successfully installed.
     if (ready!=GF_FOLDER_READY_IDENTITY_HOOKED && ready!=GF_FOLDER_READY_PROBE_FALLBACK) {
-        if (!binding.active) GFDefer(view,binding);
+        if (!binding.active) GFDefer(view,lifecycle);
         return;
     }
     if (!view.window) {
         if (binding.active) GFApply(binding,binding.filterName,binding.probe);
         return; // keep the same native layer throughout window transitions
     }
-    UIView *material=GFBackdropHost(view);
+    UIView *material=GFBackdropHost(view,lifecycle);
     if (!material || CGRectIsEmpty(material.bounds)) {
-        GFFrontendDiagnostic(view,material,@"host-absent-or-empty",0);
-        GFDefer(view,binding); return;
+        GFFrontendDiagnostic(view,material,lifecycle,@"host-absent-or-empty",0);
+        GFDefer(view,lifecycle); return;
     }
     CALayer *layer = nil;
     if (binding && binding.material == material && binding.backdrop) {
@@ -1058,13 +1060,13 @@ static void GFRefreshBody(UIView *view) {
     }
     if (!layer) layer = GFNativeBackdrop(material);
     if (!layer || CGRectIsEmpty(layer.bounds)) {
-        GFFrontendDiagnostic(view,material,@"backdrop-absent-ambiguous-or-empty",1);
-        GFDefer(view,binding); return;
+        GFFrontendDiagnostic(view,material,lifecycle,@"backdrop-absent-ambiguous-or-empty",1);
+        GFDefer(view,lifecycle); return;
     }
     GFFolderBinding *ownerOfLayer=GFAssociatedBinding(layer,&GFLayerBindingKey);
     if (ownerOfLayer && ownerOfLayer.owner!=view) {
-        GFFrontendDiagnostic(view,material,@"backdrop-owned-by-another-target",2);
-        GFDefer(view,binding); return;
+        GFFrontendDiagnostic(view,material,lifecycle,@"backdrop-owned-by-another-target",2);
+        GFDefer(view,lifecycle); return;
     }
     if (binding && (binding.material!=material || binding.backdrop!=layer)) {
         // Keep the outgoing filter through the transition; retire it once the
@@ -1090,8 +1092,9 @@ static void GFRefreshBody(UIView *view) {
     if (radius<=0) radius=GFNativeRadius(view,material);
     // The original native mask remains in place; zero is valid for a square
     // source and must not force a guessed radius or detach an existing binding.
-    if (!isfinite(radius) || radius<0) { GFDefer(view,binding); return; }
-    CGFloat width=layer.bounds.size.width,height=layer.bounds.size.height;
+    if (!isfinite(radius) || radius<0) { GFDefer(view,lifecycle); return; }
+    const CGSize size=layer.bounds.size;
+    CGFloat width=size.width,height=size.height;
     radius=MIN(radius,MIN(width,height)*0.5);
     if (!binding) {
         int slot=GFFolderAcquireSlot(GFUsedSlots,GF_FOLDER_MAX_SLOTS);
@@ -1123,9 +1126,9 @@ static void GFRefreshBody(UIView *view) {
     }
     BOOL dark=view.traitCollection.userInterfaceStyle==UIUserInterfaceStyleDark;
     uint64_t packed=GFFolderPackGeometryState(width,height,radius,view.window.screen.scale,dark,false);
-    if (!packed) { GFDefer(view,binding); return; }
+    if (!packed) { GFDefer(view,lifecycle); return; }
     if (packed!=binding.packed) {
-        if (notify_set_state(binding.token,packed)!=NOTIFY_STATUS_OK) { GFDefer(view,binding); return; }
+        if (notify_set_state(binding.token,packed)!=NOTIFY_STATUS_OK) { GFDefer(view,lifecycle); return; }
         binding.packed=packed;
         char name[128]; snprintf(name,sizeof(name),GF_FOLDER_STATE_SLOT_PREFIX "%u",binding.slot);
         notify_post(name);
@@ -1133,12 +1136,12 @@ static void GFRefreshBody(UIView *view) {
     // One stable atom per layer: size, color-mode and open/close changes update
     // the shared geometry state instead of swapping CAFilter identities.
     if (GFApply(binding,binding.filterName,ready==GF_FOLDER_READY_PROBE_FALLBACK)) {
-        GFFrontendDiagnostic(view,material,@"bound-native-backdrop",3);
+        GFFrontendDiagnostic(view,material,lifecycle,@"bound-native-backdrop",3);
         GFCancelRetry(lifecycle);
         // Do not restore the outgoing native layer while UIKit may still be
         // cross-fading it. The bounded retirement above releases its IPC slot.
-        GFUpdateNativeShadow(view,material,radius);
-    } else GFDefer(view,binding);
+        GFUpdateNativeShadow(view,material,radius,lifecycle);
+    } else GFDefer(view,lifecycle);
 }
 static void GFTickAll(void) {
     for (UIView *view in GFSeen().allObjects) GFRefresh(view);

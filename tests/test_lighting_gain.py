@@ -2,7 +2,7 @@
 CPU execution validates the gain helper and byte-exact Vendor inverse, not Apple Metal compilation.
 """
 from pathlib import Path
-import importlib.util, shutil, subprocess, tempfile, unittest
+import hashlib, importlib.util, shutil, subprocess, tempfile, unittest
 
 P = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location('folder_lighting', P / 'tools/folder-lighting.py')
@@ -11,6 +11,12 @@ spec.loader.exec_module(lighting)
 
 
 class LightingGain(unittest.TestCase):
+    def test_performance_update_keeps_017_shader_byte_identical(self):
+        generated = lighting.transform(lighting.VENDOR.read_bytes().decode())
+        # SHA-256 of the generated input recorded by the 0.1.17 CI build.
+        self.assertEqual(hashlib.sha256(generated.encode()).hexdigest(),
+                         '4176fb29a5faa9df5c2036f1eef68f9a43f74fb1ccaab3e53359d9517f1533dc')
+
     def test_exact_patch_scope_and_inverse(self):
         original = lighting.VENDOR.read_text()
         generated = lighting.transform(original)

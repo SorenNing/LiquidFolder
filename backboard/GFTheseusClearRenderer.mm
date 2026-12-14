@@ -323,16 +323,15 @@ static void CheckinScratchTriple(id<MTLTexture> t0, id<MTLTexture> t1, id<MTLTex
 }
 
 static bool EncodeBlurPass(id<MTLCommandBuffer> commandBuffer,
+                           MTLRenderPassColorAttachmentDescriptor *target,
+                           MTLRenderPassDescriptor *pass,
                            id<MTLRenderPipelineState> pipeline,
                            id<MTLBuffer> quadBuffer,
                            id<MTLTexture> srcTex,
                            id<MTLTexture> dstTex,
                            id<MTLBuffer> weightsBuffer,
                            int32_t radius) {
-    MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
-    pass.colorAttachments[0].texture = dstTex;
-    pass.colorAttachments[0].loadAction = MTLLoadActionDontCare;
-    pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+    target.texture = dstTex;
     id<MTLRenderCommandEncoder> enc = [commandBuffer renderCommandEncoderWithDescriptor:pass];
     if (!enc) return false;
     GFTheseusBlurParams blurParams;
@@ -389,6 +388,8 @@ static void ReleaseActiveCmdResources(uint64_t tripleId, id<MTLTexture> t0, id<M
 // backing padding is never sampled. Uses blurH with blurRadius=0 so it works
 // across pixel formats and NEVER reads destinationTexture.
 static bool EncodeCropPass(id<MTLCommandBuffer> commandBuffer,
+                           MTLRenderPassColorAttachmentDescriptor *target,
+                           MTLRenderPassDescriptor *pass,
                            id<MTLRenderPipelineState> pipeline,
                            id<MTLTexture> srcTex,
                            id<MTLTexture> dstTex,
@@ -401,10 +402,7 @@ static bool EncodeCropPass(id<MTLCommandBuffer> commandBuffer,
     if (!srcTex || !dstTex || !srcW || !srcH || !cropW || !cropH ||
         cropX > srcW || cropW > srcW - cropX ||
         cropY > srcH || cropH > srcH - cropY) return false;
-    MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
-    pass.colorAttachments[0].texture = dstTex;
-    pass.colorAttachments[0].loadAction = MTLLoadActionDontCare;
-    pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+    target.texture = dstTex;
     id<MTLRenderCommandEncoder> enc = [commandBuffer renderCommandEncoderWithDescriptor:pass];
     if (!enc) return false;
     float u0 = (float)cropX / (float)srcW;
@@ -786,8 +784,14 @@ BOOL GFTheseusRenderToDestinationWithRects(id<MTLDevice> device,
         }];
     }
 
+    // One descriptor per render invocation, with no cross-thread or cross-frame
+    // mutable state. The crop/blur encoders use DontCare; final sub-rects use Load.
+    MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
+    MTLRenderPassColorAttachmentDescriptor *target = pass.colorAttachments[0];
+    target.loadAction = MTLLoadActionDontCare;
+    target.storeAction = MTLStoreActionStore;
     if (croppedSource) {
-        if (!EncodeCropPass(commandBuffer, pipes.blurH, sourceTexture, croppedSource,
+        if (!EncodeCropPass(commandBuffer, target, pass, pipes.blurH, sourceTexture, croppedSource,
                             origSrcW, origSrcH,
                             (NSUInteger)mapping.cropX, (NSUInteger)mapping.cropY,
                             cropW, cropH))
@@ -796,26 +800,24 @@ BOOL GFTheseusRenderToDestinationWithRects(id<MTLDevice> device,
     }
 
     // Preserve all four passes and their ordering; stop on encoder failure.
-    if (!EncodeBlurPass(commandBuffer, pipes.blurV, quadBuffer, sourceTexture, scratchA, detailWeights, uniforms.detailRadius) ||
-        !EncodeBlurPass(commandBuffer, pipes.blurH, quadBuffer, scratchA, detailTex, detailWeights, uniforms.detailRadius) ||
-        !EncodeBlurPass(commandBuffer, pipes.blurV, quadBuffer, detailTex, scratchA, coarseWeights, uniforms.coarseRadius) ||
-        !EncodeBlurPass(commandBuffer, pipes.blurH, quadBuffer, scratchA, coarseTex, coarseWeights, uniforms.coarseRadius)) return NO;
+    if (!EncodeBlurPass(commandBuffer, target, pass, pipes.blurV, quadBuffer, sourceTexture, scratchA, detailWeights, uniforms.detailRadius) ||
+        !EncodeBlurPass(commandBuffer, target, pass, pipes.blurH, quadBuffer, scratchA, detailTex, detailWeights, uniforms.detailRadius) ||
+        !EncodeBlurPass(commandBuffer, target, pass, pipes.blurV, quadBuffer, detailTex, scratchA, coarseWeights, uniforms.coarseRadius) ||
+        !EncodeBlurPass(commandBuffer, target, pass, pipes.blurH, quadBuffer, scratchA, coarseTex, coarseWeights, uniforms.coarseRadius)) return NO;
 
     // Pass 5: original TheseusShaders.metal glassRenderFragment into QuartzCore destination
     const GFTheseusGlassParams &params = uniforms.glass;
     static const GFTheseusMergeShape kZeroMergeShapes[8] = {};
 
-    MTLRenderPassDescriptor *finalPass = [MTLRenderPassDescriptor renderPassDescriptor];
-    finalPass.colorAttachments[0].texture = destinationTexture;
+    target.texture = destinationTexture;
     // NEVER clear destinationTexture to (0, 0, 0, 0): QuartzCore backdrop surfaces
     // (BGRA10_XR / opaque backdrop composite) turn cleared pixels outside the active
     // viewport into solid pure black (RGB=0..5) lines on right/bottom edges. Use
     // DontCare when writing the full destination texture, and Load when writing a
     // strict sub-rect inside a pooled backing texture so surrounding pixels stay intact.
-    finalPass.colorAttachments[0].loadAction = mapping.coversFullDestination ? MTLLoadActionDontCare : MTLLoadActionLoad;
-    finalPass.colorAttachments[0].storeAction = MTLStoreActionStore;
+    target.loadAction = mapping.coversFullDestination ? MTLLoadActionDontCare : MTLLoadActionLoad;
 
-    id<MTLRenderCommandEncoder> enc = [commandBuffer renderCommandEncoderWithDescriptor:finalPass];
+    id<MTLRenderCommandEncoder> enc = [commandBuffer renderCommandEncoderWithDescriptor:pass];
     if (!enc) return NO;
 
     // Anchor finalPass strictly to QuartzCore's active destination surface bounds

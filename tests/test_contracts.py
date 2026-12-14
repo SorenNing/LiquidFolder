@@ -80,13 +80,13 @@ class Contracts(unittest.TestCase):
         for f in evidence['backboard']: self.assertEqual(hashlib.sha256((P/f['path']).read_bytes()).hexdigest(),f['actualSHA256'])
     def test_names_authorship_and_no_extra_features(self):
         cfg=json.loads((P/'packaging/config.json').read_text())
-        self.assertEqual(cfg['version'],'0.1.17')
+        self.assertEqual(cfg['version'],'0.1.18')
         self.assertEqual(cfg['displayName'],'Folder 27')
         control=(P/'control').read_text()
         for text in ('Name: Folder 27','Maintainer: Ning','Author: Ning'): self.assertIn(text,control)
         self.assertFalse((P/'prefs').exists()); self.assertFalse((P/'assets').exists())
         self.assertIn('CFSTR("Enabled")',S)
-        # 0.1.17: keep original Theseus Clear side band (no custom GlassPlatter dark edge).
+        # 0.1.18: keep original Theseus Clear side band (no custom GlassPlatter dark edge).
         lighting_src=(P/'tools/folder-lighting.py').read_text()
         self.assertNotIn('gfFolderPlatterShadeAlpha',lighting_src)
         self.assertNotIn('gfFolderPlatterCoverage',lighting_src)

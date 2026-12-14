@@ -151,25 +151,32 @@
      return true;
  }
  
-@@ -254,7 +322,7 @@
+@@ -254,19 +322,18 @@
      }
  }
  
 -static void EncodeBlurPass(id<MTLCommandBuffer> commandBuffer,
 +static bool EncodeBlurPass(id<MTLCommandBuffer> commandBuffer,
++                           MTLRenderPassColorAttachmentDescriptor *target,
++                           MTLRenderPassDescriptor *pass,
                             id<MTLRenderPipelineState> pipeline,
                             id<MTLBuffer> quadBuffer,
                             id<MTLTexture> srcTex,
-@@ -266,7 +334,7 @@
-     pass.colorAttachments[0].loadAction = MTLLoadActionDontCare;
-     pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+                            id<MTLTexture> dstTex,
+                            id<MTLBuffer> weightsBuffer,
+                            int32_t radius) {
+-    MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
+-    pass.colorAttachments[0].texture = dstTex;
+-    pass.colorAttachments[0].loadAction = MTLLoadActionDontCare;
+-    pass.colorAttachments[0].storeAction = MTLStoreActionStore;
++    target.texture = dstTex;
      id<MTLRenderCommandEncoder> enc = [commandBuffer renderCommandEncoderWithDescriptor:pass];
 -    if (!enc) return;
 +    if (!enc) return false;
      GFTheseusBlurParams blurParams;
      // Step in destination texel coordinates so half-res pass 1 bilinearly averages 2x2 source blocks in one pass.
      blurParams.texelSize = simd_make_float2(1.0f / (float)dstTex.width, 1.0f / (float)dstTex.height);
-@@ -279,6 +347,89 @@
+@@ -279,6 +346,88 @@
      [enc setFragmentBuffer:weightsBuffer offset:0 atIndex:1];
      [enc drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4];
      [enc endEncoding];
@@ -215,6 +222,8 @@
 +// backing padding is never sampled. Uses blurH with blurRadius=0 so it works
 +// across pixel formats and NEVER reads destinationTexture.
 +static bool EncodeCropPass(id<MTLCommandBuffer> commandBuffer,
++                           MTLRenderPassColorAttachmentDescriptor *target,
++                           MTLRenderPassDescriptor *pass,
 +                           id<MTLRenderPipelineState> pipeline,
 +                           id<MTLTexture> srcTex,
 +                           id<MTLTexture> dstTex,
@@ -227,10 +236,7 @@
 +    if (!srcTex || !dstTex || !srcW || !srcH || !cropW || !cropH ||
 +        cropX > srcW || cropW > srcW - cropX ||
 +        cropY > srcH || cropH > srcH - cropY) return false;
-+    MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
-+    pass.colorAttachments[0].texture = dstTex;
-+    pass.colorAttachments[0].loadAction = MTLLoadActionDontCare;
-+    pass.colorAttachments[0].storeAction = MTLStoreActionStore;
++    target.texture = dstTex;
 +    id<MTLRenderCommandEncoder> enc = [commandBuffer renderCommandEncoderWithDescriptor:pass];
 +    if (!enc) return false;
 +    float u0 = (float)cropX / (float)srcW;
@@ -259,7 +265,7 @@
  }
  
  } // namespace
-@@ -437,9 +588,29 @@
+@@ -437,9 +586,29 @@
                                    id<MTLTexture> destinationTexture,
                                    const GFFolderGeometryState *geometry,
                                    bool isDark) {
@@ -291,7 +297,7 @@
      if (commandBuffer.status != MTLCommandBufferStatusNotEnqueued &&
          commandBuffer.status != MTLCommandBufferStatusEnqueued) return NO;
  
-@@ -447,20 +618,33 @@
+@@ -447,20 +616,33 @@
      NSUInteger srcH = sourceTexture.height;
      NSUInteger dstW = destinationTexture.width;
      NSUInteger dstH = destinationTexture.height;
@@ -336,7 +342,7 @@
      }
  
      // Run Passes 1-4 (low-frequency Gaussian blurs) at half resolution while keeping
-@@ -471,21 +655,28 @@
+@@ -471,21 +653,28 @@
      float blurScaleY = (float)blurH / (float)srcH;
      float blurPixelsPerPoint = pixelsPerPoint * 0.5f * (blurScaleX + blurScaleY);
  
@@ -369,7 +375,7 @@
  
      {
          ScopedUnfairLock guard(&gRenderLock);
-@@ -496,61 +687,140 @@
+@@ -496,61 +685,144 @@
          clearTex = EnsureClearTextureLocked(device);
          if (!quadBuffer || !clearTex) return NO;
  
@@ -498,8 +504,14 @@
 +        }];
 +    }
 +
++    // One descriptor per render invocation, with no cross-thread or cross-frame
++    // mutable state. The crop/blur encoders use DontCare; final sub-rects use Load.
++    MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
++    MTLRenderPassColorAttachmentDescriptor *target = pass.colorAttachments[0];
++    target.loadAction = MTLLoadActionDontCare;
++    target.storeAction = MTLStoreActionStore;
 +    if (croppedSource) {
-+        if (!EncodeCropPass(commandBuffer, pipes.blurH, sourceTexture, croppedSource,
++        if (!EncodeCropPass(commandBuffer, target, pass, pipes.blurH, sourceTexture, croppedSource,
 +                            origSrcW, origSrcH,
 +                            (NSUInteger)mapping.cropX, (NSUInteger)mapping.cropY,
 +                            cropW, cropH))
@@ -508,32 +520,36 @@
 +    }
 +
 +    // Preserve all four passes and their ordering; stop on encoder failure.
-+    if (!EncodeBlurPass(commandBuffer, pipes.blurV, quadBuffer, sourceTexture, scratchA, detailWeights, uniforms.detailRadius) ||
-+        !EncodeBlurPass(commandBuffer, pipes.blurH, quadBuffer, scratchA, detailTex, detailWeights, uniforms.detailRadius) ||
-+        !EncodeBlurPass(commandBuffer, pipes.blurV, quadBuffer, detailTex, scratchA, coarseWeights, uniforms.coarseRadius) ||
-+        !EncodeBlurPass(commandBuffer, pipes.blurH, quadBuffer, scratchA, coarseTex, coarseWeights, uniforms.coarseRadius)) return NO;
++    if (!EncodeBlurPass(commandBuffer, target, pass, pipes.blurV, quadBuffer, sourceTexture, scratchA, detailWeights, uniforms.detailRadius) ||
++        !EncodeBlurPass(commandBuffer, target, pass, pipes.blurH, quadBuffer, scratchA, detailTex, detailWeights, uniforms.detailRadius) ||
++        !EncodeBlurPass(commandBuffer, target, pass, pipes.blurV, quadBuffer, detailTex, scratchA, coarseWeights, uniforms.coarseRadius) ||
++        !EncodeBlurPass(commandBuffer, target, pass, pipes.blurH, quadBuffer, scratchA, coarseTex, coarseWeights, uniforms.coarseRadius)) return NO;
  
      // Pass 5: original TheseusShaders.metal glassRenderFragment into QuartzCore destination
 -    GFTheseusGlassParams params;
 -    GFTheseusBuildClearParams(vpW, vpH, radiusPt, pixelsPerPoint, isDark, continuousCapsule, true, &params);
 -    GFTheseusMergeShape mergeShapes[8];
 -    memset(mergeShapes, 0, sizeof(mergeShapes));
-+    const GFTheseusGlassParams &params = uniforms.glass;
-+    static const GFTheseusMergeShape kZeroMergeShapes[8] = {};
- 
-     MTLRenderPassDescriptor *finalPass = [MTLRenderPassDescriptor renderPassDescriptor];
-     finalPass.colorAttachments[0].texture = destinationTexture;
+-
+-    MTLRenderPassDescriptor *finalPass = [MTLRenderPassDescriptor renderPassDescriptor];
+-    finalPass.colorAttachments[0].texture = destinationTexture;
 -    finalPass.colorAttachments[0].loadAction = MTLLoadActionClear;
 -    finalPass.colorAttachments[0].clearColor = MTLClearColorMake(0.0, 0.0, 0.0, 0.0);
+-    finalPass.colorAttachments[0].storeAction = MTLStoreActionStore;
+-
+-    id<MTLRenderCommandEncoder> enc = [commandBuffer renderCommandEncoderWithDescriptor:finalPass];
++    const GFTheseusGlassParams &params = uniforms.glass;
++    static const GFTheseusMergeShape kZeroMergeShapes[8] = {};
++
++    target.texture = destinationTexture;
 +    // NEVER clear destinationTexture to (0, 0, 0, 0): QuartzCore backdrop surfaces
 +    // (BGRA10_XR / opaque backdrop composite) turn cleared pixels outside the active
 +    // viewport into solid pure black (RGB=0..5) lines on right/bottom edges. Use
 +    // DontCare when writing the full destination texture, and Load when writing a
 +    // strict sub-rect inside a pooled backing texture so surrounding pixels stay intact.
-+    finalPass.colorAttachments[0].loadAction = mapping.coversFullDestination ? MTLLoadActionDontCare : MTLLoadActionLoad;
-     finalPass.colorAttachments[0].storeAction = MTLStoreActionStore;
- 
-     id<MTLRenderCommandEncoder> enc = [commandBuffer renderCommandEncoderWithDescriptor:finalPass];
++    target.loadAction = mapping.coversFullDestination ? MTLLoadActionDontCare : MTLLoadActionLoad;
++
++    id<MTLRenderCommandEncoder> enc = [commandBuffer renderCommandEncoderWithDescriptor:pass];
      if (!enc) return NO;
  
 -    double originX = dstW > srcW ? (double)(dstW - srcW) * 0.5 : 0.0;
@@ -545,7 +561,7 @@
      [enc setViewport:viewport];
  
      [enc setRenderPipelineState:pipes.composite];
-@@ -561,7 +831,7 @@
+@@ -561,7 +833,7 @@
      [enc setFragmentTexture:coarseTex atIndex:3];
      [enc setFragmentTexture:clearTex atIndex:4];
      [enc setFragmentBytes:&params length:sizeof(params) atIndex:0];
@@ -554,7 +570,7 @@
      [enc drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4];
      [enc endEncoding];
      return YES;
-@@ -575,7 +845,12 @@
+@@ -575,7 +847,12 @@
      gQuadBuffer = nil;
      gClear1x1 = nil;
      gPipelinesByFormat = nil;
